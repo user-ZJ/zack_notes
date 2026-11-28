@@ -1,8 +1,65 @@
 # DiT 完整介绍
 
+## 缩写与术语说明
+
+下表列出正文常用的缩写，按用途分组。正文只在必要时再次解释。
+
+**模型与架构**
+
+| 缩写 | 全称 | 含义 |
+|---|---|---|
+| DiT | Diffusion Transformer | 扩散 Transformer，以 Transformer 为骨干的扩散或流生成网络 |
+| MMDiT | Multimodal DiT | 多模态 DiT，文本和图像各用独立权重，再通过联合注意力交互（SD3） |
+| SiT | Scalable Interpolant Transformers | 在 DiT 骨干上研究插值路径与训练目标的工作 |
+| U-ViT | — | 把时间、条件和图像 patch 都当作 token，并带长跳跃连接的 Transformer 扩散骨干 |
+| U-Net | — | 下采样、上采样加跳跃连接的卷积类去噪网络 |
+| REPA | Representation Alignment | 让去噪网络中间表示对齐预训练视觉编码器的训练辅助方法 |
+| ARDiT | Autoregressive Diffusion Transformer | 自回归扩散 Transformer，用于 TTS |
+| adaLN | adaptive Layer Normalization | 自适应层归一化，由条件向量生成缩放与偏移 |
+| adaLN-Zero | adaLN + zero init | 把调制和门控输出零初始化的 adaLN，使残差块初始接近恒等映射 |
+| LN / FFN | Layer Normalization / Feed-Forward Network | 层归一化 / 前馈网络 |
+| VAE | Variational Autoencoder | 变分自编码器，用于压缩和还原连续表示 |
+| LM / LLM | (Large) Language Model | （大）语言模型 |
+| KV cache | Key-Value cache | 自回归语言模型中缓存的注意力键和值 |
+
+**生成目标与采样**
+
+| 缩写 | 全称 | 含义 |
+|---|---|---|
+| DDPM | Denoising Diffusion Probabilistic Models | 去噪扩散概率模型，典型的扩散训练框架 |
+| FM / CFM | (Conditional) Flow Matching | （条件）流匹配，回归速度场的训练方法 |
+| ODE | Ordinary Differential Equation | 常微分方程，采样时沿速度场积分 |
+| CFG | Classifier-Free Guidance | 无分类器引导，组合条件与无条件预测 |
+| APG | Adaptive Projection Guidance | 自适应投影引导，LongCat-AudioDiT 用它替代传统 CFG |
+| NFE | Number of Function Evaluations | 函数评估次数，即网络调用次数 |
+| SD3 | Stable Diffusion 3 | 采用 MMDiT 与 Rectified Flow 的文生图模型 |
+
+**语音任务与生成顺序**
+
+| 缩写 | 全称 | 含义 |
+|---|---|---|
+| TTS | Text-to-Speech | 文本转语音 |
+| AR | Autoregressive | 自回归，按输出顺序逐段生成 |
+| NAR | Non-Autoregressive | 非自回归，不逐个输出时间 token |
+| mel | mel spectrogram | 梅尔频谱，按人耳感知尺度压缩频率轴的声学表示 |
+| codec token | — | 神经音频编解码器产生的离散音频 token |
+| ASR | Automatic Speech Recognition | 自动语音识别，用于计算 WER 和 CER |
+
+**评价指标**
+
+| 缩写 | 全称 | 含义 |
+|---|---|---|
+| WER / CER | Word / Character Error Rate | 词错误率 / 字符错误率 |
+| SIM / SIM-o | Speaker Similarity | 说话人相似度；SIM-o 以原始参考音频为比较对象 |
+| MOS | Mean Opinion Score | 平均意见分，由听者打分得出 |
+| CMOS / SMOS | Comparative / Similarity MOS | 比较平均意见分 / 相似度平均意见分 |
+| UTMOS / DNSMOS | — | 自动预测 MOS 的模型 |
+| RTF | Real-Time Factor | 实时因子，生成耗时与输出音频时长之比 |
+| FID | Fréchet Inception Distance | 图像生成质量指标，越低越好 |
+
 ## 1. DiT 是什么
 
-**DiT（Diffusion Transformer，扩散 Transformer）是一类以 Transformer 为主要生成骨干的网络架构**。它把待生成的图像、音频或其他连续信号表示成 token 序列，根据噪声时间和外部条件预测噪声、干净样本或速度场，再通过迭代采样产生结果。
+DiT（Diffusion Transformer，扩散 Transformer）是一类以 Transformer 为主要生成骨干的网络架构。它把待生成的图像、音频或其他连续信号表示成 token 序列，根据噪声时间和外部条件预测噪声、干净样本或速度场，再通过迭代采样产生结果。
 
 William Peebles 与 Saining Xie 在 2022 年 12 月提交的 *Scalable Diffusion Models with Transformers* 系统研究了这一架构，论文发表于 ICCV 2023。原始 DiT 在图像 VAE 潜空间中，以处理 latent patch 的 Transformer 替代常见的 U-Net 去噪网络。它的重要贡献是提供清晰的架构设计空间，并在受控实验中展示模型计算量与生成质量的关系。[DiT 原论文](https://arxiv.org/abs/2212.09748)
 
@@ -16,7 +73,7 @@ DiT 后来扩展到文本生成图像、视频、文本转语音、语音增强�
 | 生成目标与路径 | 网络学习什么、怎样从噪声到数据 | DDPM、Flow Matching、Rectified Flow 等 |
 | 生成顺序 | 沿输出时间轴如何生成 | 自回归 AR、非自回归 NAR、分块混合 |
 
-这三个维度描述不同层面。例如，F5-TTS 可写成“**非自回归 + 条件流匹配 + DiT 骨干**”；采用 DiT 的系统也可以沿音频时间轴自回归生成。
+这三个维度描述不同层面。例如，F5-TTS 可写成“非自回归 + 条件流匹配 + DiT 骨干”；采用 DiT 的系统也可以沿音频时间轴自回归生成。
 
 “非自回归”表示不必逐个输出时间 token，却仍可能执行多次去噪或 ODE 求解。“使用 Flow Matching”也不代表一定使用 DiT，流匹配模型完全可以采用 U-Net。
 
@@ -76,11 +133,11 @@ $$
 
 DiT 在这里承担 $\epsilon_\theta$ 的角色。推理从高斯噪声开始，借助网络预测和采样器逐步恢复数据。
 
-上式用于解释基本机制，不等同于所有 DiT 实现的完整损失。原始 DiT 还涉及学习反向方差；后续模型也可能采用不同权重和预测参数化。
+上式用于解释基本机制，不等同于所有 DiT 实现的完整损失。原始 DiT 还要学习反向方差；后续模型也可能采用不同的权重和预测参数化。
 
 ### 3.2 条件流匹配
 
-Flow Matching 学习把噪声分布运输到数据分布的速度场。为避免与扩散记号混淆，本节改用 $\tau\in[0,1]$ 表示**从噪声到数据**的时间：
+Flow Matching 学习把噪声分布运输到数据分布的速度场。为避免与扩散记号混淆，本节改用 $\tau\in[0,1]$ 表示从噪声到数据的时间：
 
 $$
 z_\tau=(1-\tau)\epsilon+\tau z_{\mathrm{data}}.
@@ -204,7 +261,7 @@ $$
 h''=h'+g_{\mathrm{ffn}}(c)\odot\operatorname{FFN}\big(\operatorname{adaLN}(h',c)\big).
 $$
 
-上述公式省略了两个分支各自的调制参数。**adaLN-Zero** 将有关调制与门控输出零初始化，使残差块初始接近恒等映射，从而改善训练行为。原始图像 DiT 使用噪声时间和类别标签条件；它并不是原生的文本生成图像系统。[原论文架构说明](https://arxiv.org/html/2212.09748v2)
+上述公式省略了两个分支各自的调制参数。adaLN-Zero 将有关调制与门控输出零初始化，使残差块初始接近恒等映射，从而改善训练行为。原始图像 DiT 使用噪声时间和类别标签条件；它并不是原生的文本生成图像系统。[原论文架构说明](https://arxiv.org/html/2212.09748v2)
 
 ### 4.5 其他条件注入方式
 
@@ -365,7 +422,7 @@ F5-TTS、DiTTo-TTS 和 LongCat-AudioDiT 分别提供了不同表示与条件设�
 
 ### 9.1 DiTTo-TTS
 
-DiTTo-TTS 于 **2024 年 6 月 17 日**首次提交，研究不依赖音素及音素级时长等领域组件的潜扩散 TTS。它使用 DiT 主干，研究变长生成与总语音长度预测，并分析文本语义和语音 latent 的对应关系。
+DiTTo-TTS 于 2024 年 6 月 17 日首次提交，研究不依赖音素及音素级时长等领域组件的潜扩散 TTS。它使用 DiT 主干，研究变长生成与总语音长度预测，并分析文本语义和语音 latent 的对应关系。
 
 论文报告了扩展到 8.2 万小时数据与 7.9 亿参数的实验。其价值在于提供“DiT、变长建模、表示语义”之间的实验分析，而不是证明所有语音任务都应取消对齐组件。[DiTTo-TTS 论文](https://arxiv.org/abs/2406.11427)
 
@@ -409,7 +466,7 @@ Qwen2.5-Omni 采用 Thinker–Talker 组织文本和语音输出，并通过滑�
 
 ### 9.7 LongCat-AudioDiT
 
-LongCat-AudioDiT 的论文于 **2026 年 3 月 31 日**提交，在波形 VAE latent 空间执行非自回归生成。它研究提示区域的训练与推理不匹配，并以 Adaptive Projection Guidance（APG）替代传统 CFG。
+LongCat-AudioDiT 的论文于 2026 年 3 月 31 日提交，在波形 VAE latent 空间执行非自回归生成。它研究提示区域的训练与推理不匹配，并以 Adaptive Projection Guidance（APG）替代传统 CFG。
 
 论文还指出，Wav-VAE 重建质量更好不必然带来更好的 TTS：压缩表示既要能重建，也应便于生成骨干学习。该模型提供了省去 mel 与独立声码器的实例，但保留了 Wav-VAE 解码器。[LongCat-AudioDiT 论文](https://arxiv.org/abs/2603.29339)
 

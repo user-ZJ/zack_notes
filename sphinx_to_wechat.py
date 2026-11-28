@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-后处理脚本：修复 Sphinx 生成的 HTML 中代码块换行符和公式，使其兼容微信公众号编辑器。
+后处理脚本：保留 Sphinx HTML 中代码块的换行、空格和公式，使其兼容微信公众号编辑器。
 
 原理：
   1. 代码块：浏览器渲染 <pre> 时靠 CSS white-space:pre 保留换行，但复制到微信公众号
      编辑器后 <pre> 和 white-space 会被丢掉，整段挤成一行。解决方法是把 <pre>
-     改成微信可识别的 <section>，每一行单独用 <p> 包住。
+     改成微信可识别的 <section>，每一行单独用 <p> 包住，将文本空格转为 &nbsp;。
   2. 公式：保留原始 LaTeX，由 MathJax 渲染为自包含 SVG，再在浏览器中栅格化为
      PNG 图片。复制到微信公众号编辑器时，复杂公式的排版不会丢失。
 
@@ -81,9 +81,30 @@ WaveGlow 声码器
 
 
 def test_pre_block_processing():
-    """测试代码块换行在微信公众号复制场景下是否被显式保留。"""
+    """测试复制到微信公众号时需要保留的代码换行和空格。"""
     result = fix_pre_blocks(TEST_PRE_HTML)
     repeated = fix_pre_blocks(result)
+
+    condition = (
+        '<span class="k">if</span> <span class="n">host_size</span> '
+        '<span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>'
+    )
+    body = '  <span class="k">pass</span>   <span class="c1"># 保留  空格</span>'
+    highlighted = fix_pre_blocks(
+        f'<pre><span></span>{condition}\n<span class="w">  </span>{body}\n</pre>'
+    )
+    old_export = (
+        f'<section data-wechat-code="true"><p>{condition}</p>'
+        f'<p>&nbsp;&nbsp;{body}</p></section>'
+    )
+    expected_condition = (
+        '<span class="k">if</span>&nbsp;<span class="n">host_size</span>&nbsp;'
+        '<span class="o">&gt;</span>&nbsp;<span class="mi">0</span><span class="p">:</span>'
+    )
+    expected_body = (
+        '&nbsp;&nbsp;&nbsp;&nbsp;<span class="k">pass</span>&nbsp;&nbsp;&nbsp;'
+        '<span class="c1">#&nbsp;保留&nbsp;&nbsp;空格</span>'
+    )
 
     checks = {
         "不再使用 pre 标签": "<pre" not in result,
@@ -93,6 +114,13 @@ def test_pre_block_processing():
         "行首缩进转为不间断空格": "&nbsp;&nbsp;↓" in result,
         "处理过程幂等": repeated == result,
         "没有把整段挤进一行": "</p><p " in result.replace("\n", ""),
+        "保留高亮标签之间的单个空格": expected_condition in highlighted,
+        "保留缩进、对齐和注释里的空格": expected_body in highlighted,
+        "补齐旧导出代码块中的空格": fix_pre_blocks(old_export) == (
+            f'<section data-wechat-code="true"><p>{expected_condition}</p>'
+            f'<p>{expected_body}</p></section>'
+        ),
+        "高亮代码块重复处理保持不变": fix_pre_blocks(highlighted) == highlighted,
     }
 
     for description, passed in checks.items():
@@ -726,41 +754,45 @@ WECHAT_CODE_BLOCK_STYLE = (
 WECHAT_CODE_LINE_STYLE = "margin: 0; padding: 0; line-height: 1.6;"
 
 
-def _nbsp_leading_spaces(line: str) -> str:
-    """把行首空格换成 &nbsp;，避免微信折叠缩进。"""
-    leading_spaces = ""
-    i = 0
-    while i < len(line):
-        if line[i] == " ":
-            leading_spaces += " "
-            i += 1
-        elif line[i:i + 6] == "&nbsp;":
-            i += 6
-        else:
-            break
-    if leading_spaces:
-        return "&nbsp;" * len(leading_spaces) + line[len(leading_spaces):]
-    return line
+def _preserve_code_spaces(line: str) -> str:
+    """将代码文本中的普通空格转为 &nbsp;，保留高亮标签及其属性。"""
+    return re.sub(
+        r'''(<(?:[^<>"']|"[^"]*"|'[^']*')+>)| +''',
+        lambda match: match[1] or "&nbsp;" * len(match[0]),
+        line,
+    )
 
 
 def _normalize_pre_line(line: str) -> str:
-    """清洗 Pygments / 旧版后处理留下的标签，并保留缩进。"""
-    line = re.sub(
-        r'<span class="w">([^<]*)</span>',
-        lambda m: m.group(1).replace(" ", "&nbsp;"),
-        line,
-    )
+    """清洗 Pygments 和旧版后处理留下的标签，并保护空格。"""
+    line = re.sub(r'<span class="w">([^<]*)</span>', r"\1", line)
     line = re.sub(r"^<span></span>", "", line)
     line = re.sub(r"^<span>(.*)</span>$", r"\1", line, flags=re.DOTALL)
-    return _nbsp_leading_spaces(line)
+    return _preserve_code_spaces(line)
 
 
 def fix_pre_blocks(html_content: str) -> str:
     """把 <pre> 转成微信公众号可复制的代码块。
 
-    微信编辑器会丢掉 <pre> 和 white-space:pre，只保留纯文本，于是换行消失。
-    改成 <section> 包一层，每一行单独一个 <p>，复制后仍按行显示。
+    使用 <section> 和逐行 <p> 保留换行，用 &nbsp; 保留高亮标签内外的空格。
+    之前生成的代码段落也可直接补齐空格。
     """
+
+    def update_code_section(match):
+        lines = re.sub(
+            r"(<p\b[^>]*>)(.*?)(</p>)",
+            lambda line: line[1] + _preserve_code_spaces(line[2]) + line[3],
+            match[2],
+            flags=re.DOTALL,
+        )
+        return match[1] + lines + match[3]
+
+    html_content = re.sub(
+        r'(<section data-wechat-code="true"[^>]*>)(.*?)(</section>)',
+        update_code_section,
+        html_content,
+        flags=re.DOTALL,
+    )
 
     def fix_pre_content(match):
         full_match = match.group(0)
@@ -813,9 +845,9 @@ def process_directory(build_dir: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='修复 Sphinx HTML 代码块换行和公式，兼容微信公众号')
+    parser = argparse.ArgumentParser(description='保留 Sphinx HTML 代码块换行、空格和公式，兼容微信公众号')
     parser.add_argument('--build-dir', default='_build/html', help='HTML 构建输出目录 (默认: _build/html)')
-    parser.add_argument('--test', action='store_true', help='测试公式处理功能')
+    parser.add_argument('--test', action='store_true', help='测试代码块和公式处理功能')
     args = parser.parse_args()
 
     if args.test:
