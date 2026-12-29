@@ -174,4 +174,3 @@
 * Gamma、Helm、Johnson、Vlissides，*Design Patterns: Elements of Reusable Object-Oriented Software*。
   可对照原书第一章的分类表和“设计中可变化的方面”复习。
 * `设计模式中文参考 <https://design-patterns.readthedocs.io/zh_CN/latest/>`_
-* `状态模式示例 <https://www.runoob.com/design-pattern/state-pattern.html>`_

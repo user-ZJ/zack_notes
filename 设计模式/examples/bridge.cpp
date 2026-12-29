@@ -23,7 +23,8 @@ public:
 
 class Shape {
 public:
-    explicit Shape(Renderer& renderer) : renderer_(renderer) {}
+    explicit Shape(const Renderer& renderer) : renderer_(renderer) {}
+    explicit Shape(const Renderer&&) = delete;
     virtual ~Shape() = default;
     virtual std::string draw() const = 0;
 

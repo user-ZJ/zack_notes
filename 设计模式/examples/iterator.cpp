@@ -12,7 +12,7 @@ public:
 
     class Iterator {
         using Pos = std::vector<int>::const_iterator;
-        Pos pos_, end_;
+        Pos pos_{}, end_{};
         void skip_removed() {
             while (pos_ != end_ && *pos_ == 0) ++pos_;
         }

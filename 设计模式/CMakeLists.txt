@@ -48,10 +48,12 @@ if(BUILD_EXERCISES)
 
     # Build module interfaces first, in the build tree. Never reuse a checked-in BMI.
     find_program(MODULE_GXX NAMES g++-16 g++-15 g++-14 g++-13 g++-12 g++ REQUIRED)
+    execute_process(COMMAND "${MODULE_GXX}" --version
+                    OUTPUT_VARIABLE gxx_banner OUTPUT_STRIP_TRAILING_WHITESPACE)
     execute_process(COMMAND "${MODULE_GXX}" -dumpversion
                     OUTPUT_VARIABLE gcc_version OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(gcc_version VERSION_LESS 12)
-        message(FATAL_ERROR "Set -DMODULE_GXX=/path/to/g++ (GCC 12 or newer).")
+    if(gxx_banner MATCHES "[Cc]lang" OR NOT gcc_version MATCHES "^[0-9]+" OR gcc_version VERSION_LESS 12)
+        message(FATAL_ERROR "Set -DMODULE_GXX=/path/to/g++ (GCC 12 or newer; got ${MODULE_GXX}).")
     elseif(gcc_version VERSION_LESS 15)
         set(modules_flag -fmodules-ts)
     else()

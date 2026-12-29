@@ -23,6 +23,8 @@ public:
     }
 
 protected:
+    ~Subject() = default;
+
     void notify(int percent) {
         // 先收集本轮通知对象，回调中增删订阅不会破坏正在进行的遍历。
         std::vector<std::shared_ptr<ProgressObserver>> current;

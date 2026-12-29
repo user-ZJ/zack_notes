@@ -18,7 +18,8 @@ private:
 
 class SensorAdapter final : public Temperature {
 public:
-    explicit SensorAdapter(LegacySensor& sensor) : sensor_(sensor) {}
+    explicit SensorAdapter(const LegacySensor& sensor) : sensor_(sensor) {}
+    explicit SensorAdapter(const LegacySensor&&) = delete;
 
     double celsius() const override {
         return (sensor_.readTenthsF() / 10.0 - 32.0) * 5.0 / 9.0;
