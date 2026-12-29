@@ -1,17 +1,14 @@
 #include <iostream>
-#include <memory>
+#include <string>
 
 using namespace std;
-
-
-
 
 //平台实现: n
 class PCMessager {
 public:
-    
+
     void PlaySound() {
-       
+
        cout<<"PC Play Sound"<<endl;
     }
     void DrawShape() {
@@ -27,9 +24,9 @@ public:
 
 class MobileMessager {
 public:
-    
+
      void PlaySound() {
-       
+
        cout<<"Mobile Play Sound"<<endl;
     }
     void DrawShape() {
@@ -43,82 +40,66 @@ public:
     }
 };
 
-
-
-//业务抽象:m 
+//业务抽象:m
 template<typename MessagerImp>
 class MessagerLite : private  MessagerImp{
 
 public:
 
-    
     void Login(const string& username) {
-        
-        cout<<"Lite Login"<<endl;
+
+        cout << "Lite Login: " << username << endl;
         MessagerImp::Connect();
 
     }
     void SendMessage(const string& message) {
-        
-        cout<<"Lite Send Message"<<endl;
+
+        cout << "Lite Send Message: " << message << endl;
         MessagerImp::WriteText();
-       
+
     }
     void SendPicture(const string& path) {
-        
-        cout<<"Lite Send Picture"<<endl;
+
+        cout << "Lite Send Picture: " << path << endl;
         MessagerImp::DrawShape();
 
     }
 };
-
-
 
 template<typename MessagerImp>
 class MessagerPerfect : private  MessagerImp{
 
 public:
-    
+
     void Login(const string& username) {
-        
-        
+
         MessagerImp::Connect();
         MessagerImp::PlaySound();
-        cout<<"Perfect  Login"<<endl;
+        cout << "Perfect Login: " << username << endl;
     }
     void SendMessage(const string& message) {
-        
-        
-        //********
+
         MessagerImp::WriteText();
         MessagerImp::PlaySound();
-        cout<<"Perfect Send Message"<<endl;
+        cout << "Perfect Send Message: " << message << endl;
     }
     void SendPicture(const string& path) {
-        
 
-        //********
         MessagerImp::DrawShape();
         MessagerImp::PlaySound();
-        cout<<"Perfect Send Picture"<<endl;
+        cout << "Perfect Send Picture: " << path << endl;
     }
 };
 
-
-
-
-
 int main(){
-        //运行时装配
+        // 由模板参数在编译期选定平台，运行时不能切换为另一种类型。
 
         MessagerPerfect<MobileMessager> msg;
 
-       
         msg.Login("jason"s);
         cout<<"---"<<endl;
         msg.SendMessage("hello"s);
         cout<<"---"<<endl;
         msg.SendPicture("/smile.jpg");
-
 
 }

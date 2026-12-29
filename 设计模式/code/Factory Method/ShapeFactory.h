@@ -1,69 +1,28 @@
+#pragma once
 #include "Shape.h"
+#include <memory>
 
-
-
-struct ShapeFactory
-{
-
-    //virtual Shape create()=0;
-    //virtual Shape* create()=0;
-    //virtual Shape& create()=0;
-    virtual unique_ptr<Shape> create()=0;
-    virtual ~ShapeFactory() {}
+struct ShapeFactory {
+    virtual ~ShapeFactory() = default;
+    virtual std::unique_ptr<Shape> create() const = 0;
 };
 
-
-struct LineFactory : ShapeFactory
-{
-  unique_ptr<Shape> create()  override {
-    return make_unique<Line>();
-
-    // Line* p= new Line();
-    // auto pLine=unique_ptr<Line>(p);
-    // return pLine;
-  }
+struct LineFactory final : ShapeFactory {
+    std::unique_ptr<Shape> create() const override { return std::make_unique<Line>(); }
 };
 
-struct RectangleFactory : ShapeFactory
-{
-  unique_ptr<Shape> create()  override {
-    return make_unique<Rectangle>();
-  }
+struct RectangleFactory final : ShapeFactory {
+    std::unique_ptr<Shape> create() const override { return std::make_unique<Rectangle>(); }
 };
 
-struct CircleFactory : ShapeFactory
-{
-  unique_ptr<Shape> create()  override {
-    return make_unique<Circle>();
-  }
+struct CircleFactory final : ShapeFactory {
+    std::unique_ptr<Shape> create() const override { return std::make_unique<Circle>(); }
 };
 
-
-
-
-//工厂使用
-class Client{
-
-    unique_ptr<ShapeFactory> pFactory;
-
-  public:
-    Client(){
-
-      pFactory=....
+class Client {
+public:
+    void process(const ShapeFactory& factory) const {
+        auto shape = factory.create();
+        shape->draw();
     }
-
-    void process()
-    {
-      auto pShape=pFactory->create();
-
-
-    }
-
-    void foo()
-    {
-      auto pShape=pFactory->create();
-
-
-    }
-
 };

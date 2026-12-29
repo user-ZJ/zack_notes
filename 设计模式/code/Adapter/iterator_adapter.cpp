@@ -1,160 +1,69 @@
-//=========== back_insert_iterator
+#include <algorithm>
+#include <cstddef>
+#include <deque>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <utility>
+#include <vector>
 
-template <class _Container>
-class  back_insert_iterator
-    : public iterator<output_iterator_tag, void, void, void, void>
-{
-protected:
-    _Container* container;
+// 用一份教学实现对比三种输出迭代器：赋值触发插入，递增本身无需移动。
+enum class Position { Back, Front, At };
+
+template<class Container, Position where>
+class InsertOutput {
+    Container* items_;
+    typename Container::iterator position_;
+
 public:
+    using iterator_category = std::output_iterator_tag;
+    using difference_type = std::ptrdiff_t;
+    using value_type = void;
+    using reference = void;
+    using pointer = void;
 
-    explicit back_insert_iterator(_Container& __x) : 
-        container(std::addressof(__x)) {
+    explicit InsertOutput(Container& items) requires (where != Position::At)
+        : items_(std::addressof(items)), position_{} {}
 
-    }
-    back_insert_iterator& operator=(const typename _Container::value_type& __value_)
-    {
-        container->push_back(__value_); 
+    InsertOutput(Container& items, typename Container::iterator position)
+        requires (where == Position::At)
+        : items_(std::addressof(items)), position_(position) {}
+
+    InsertOutput& operator*() { return *this; }
+    InsertOutput& operator++() { return *this; }
+    InsertOutput& operator++(int) { return *this; }
+
+    InsertOutput& operator=(typename Container::value_type value) {
+        if constexpr (where == Position::Back) {
+            items_->push_back(std::move(value));
+        } else if constexpr (where == Position::Front) {
+            items_->push_front(std::move(value));
+        } else {
+            // 插入可能使原迭代器失效。用返回值重新定位，下一次插在新元素之后。
+            position_ = items_->insert(position_, std::move(value));
+            ++position_;
+        }
         return *this;
     }
-    back_insert_iterator& operator=(typename _Container::value_type&& __value_)
-    {
-        container->push_back(std::move(__value_)); 
-        return *this;
-    }
-    back_insert_iterator& operator*()     {return *this;}
-    back_insert_iterator& operator++()    {return *this;}
-    back_insert_iterator  operator++(int) {return *this;}
-
-    typedef output_iterator_tag iterator_category;
-    typedef void value_type;
-    typedef ptrdiff_t difference_type;
-    typedef void pointer;
-    typedef void reference;
-    typedef _Container container_type;
 };
 
-template <class _Container>
-back_insert_iterator<_Container> back_inserter(_Container& __x)
-{
-    return back_insert_iterator<_Container>(__x);
+int main() {
+    const std::vector<int> input{1, 2, 3};
+    std::vector<int> tail;
+    std::deque<int> head;
+    std::vector<int> middle{0, 4};
+
+    using Back = InsertOutput<std::vector<int>, Position::Back>;
+    using Front = InsertOutput<std::deque<int>, Position::Front>;
+    using At = InsertOutput<std::vector<int>, Position::At>;
+    static_assert(std::output_iterator<Back, int>);
+    static_assert(std::output_iterator<Front, int>);
+    static_assert(std::output_iterator<At, int>);
+
+    std::copy(input.begin(), input.end(), Back(tail));
+    std::copy(input.begin(), input.end(), Front(head));
+    std::copy(input.begin(), input.end(), At(middle, middle.begin() + 1));
+    if (tail != input || head != std::deque<int>{3, 2, 1}) return 1;
+    for (int value : middle) std::cout << value << '\n';
+    return middle == std::vector<int>{0, 1, 2, 3, 4} ? 0 : 1;
 }
-
-
-//=========== front_insert_iterator
-
-
-template <class _Container>
-class  front_insert_iterator
-    : public iterator<output_iterator_tag, void, void, void, void>
-{
-protected:
-    _Container* container;
-public:
-    typedef output_iterator_tag iterator_category;
-    typedef void value_type;
-    typedef ptrdiff_t difference_type;
-    typedef void pointer;
-    typedef void reference;
-    typedef _Container container_type;
-
-    explicit front_insert_iterator(_Container& __x) : 
-    container(std::addressof(__x)) {}
-    front_insert_iterator& operator=(const typename _Container::value_type& __value_)
-    {
-        container->push_front(__value_); 
-        return *this;
-    }
-    front_insert_iterator& operator=(typename _Container::value_type&& __value_)
-    {
-        container->push_front(std::move(__value_)); 
-        return *this;
-    }
-    front_insert_iterator& operator*()     {return *this;}
-    front_insert_iterator& operator++()    {return *this;}
-    front_insert_iterator  operator++(int) {return *this;}
-};
-
-
-
-template <class _Container>
-inline front_insert_iterator<_Container> front_inserter(_Container& __x)
-{
-    return front_insert_iterator<_Container>(__x);
-}
-
-
-//=========== insert_iterator
-
-
-template <class _Container>
-class  insert_iterator
-    : public iterator<output_iterator_tag, void, void, void, void>
-{
-protected:
-    _Container* container;
-    typename _Container::iterator iter; 
-public:
-    typedef output_iterator_tag iterator_category;
-    typedef void value_type;
-    typedef ptrdiff_t difference_type;
-    typedef void pointer;
-    typedef void reference;
-    typedef _Container container_type;
-
-    insert_iterator(_Container& __x, typename _Container::iterator __i)
-        : container(std::addressof(__x)), iter(__i) {}
-
-    insert_iterator& operator=(const typename _Container::value_type& __value_)
-    {
-        iter = container->insert(iter, __value_); 
-        ++iter; 
-        return *this;
-    }
-     insert_iterator& operator=(typename _Container::value_type&& __value_)
-    {
-        iter = container->insert(iter, std::move(__value_)); 
-        ++iter; 
-        return *this;
-    }
-
-    insert_iterator& operator*()        {return *this;}
-    insert_iterator& operator++()       {return *this;}
-    insert_iterator& operator++(int)    {return *this;}
-};
-
-template <class _Container>
-inline 
-insert_iterator<_Container>
-inserter(_Container& __x, typename _Container::iterator __i)
-{
-    return insert_iterator<_Container>(__x, __i);
-}
-
-
-工厂方法 Factory Method
-抽象工厂 Abstract Factory
-单件 Singleton
-生成器 Builder
-原型 Prototype
-
-组合 Composite
-装饰 Decorator
-桥接 Bridge
-适配器 Adapter
-代理 Proxy
-外观 Facade
-享元 Flyweight
-
-模板方法 Template Method
-策略 Strategy
-观察者 Observer
-迭代器 Iterator
-命令 Command
-状态 State
-职责链 Chain of Responsibility
-解释器 Interpreter
-中介者 Mediator
-备忘录 Memento
-访问器 Visitor
-

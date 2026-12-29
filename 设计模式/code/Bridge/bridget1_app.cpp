@@ -1,8 +1,8 @@
 #include <iostream>
 #include <memory>
+#include <string>
 
 using namespace std;
-
 
 // 1. 支持多平台
 // 2. 多业务版本
@@ -22,16 +22,15 @@ public:
     virtual ~Messager(){}
 };
 
-// n=5, m=5
-// 1 +n + n*m  = 1+5+5*5= 31
+// 继承方案需要一个公共接口、n 个平台基类和 n*m 个组合类。
+// 本例 n=2、m=2，共 7 个类。
 
-
-//多平台实现: n 
+//多平台实现: n
 class PCMessagerBase : public Messager{
 public:
-    
+
     void PlaySound() override{
-       
+
        cout<<"PC Play Sound"<<endl;
     }
     void DrawShape() override{
@@ -47,9 +46,9 @@ public:
 
 class MobileMessagerBase : public Messager{
 public:
-    
+
     void PlaySound() override{
-       
+
        cout<<"Mobile Play Sound"<<endl;
     }
     void DrawShape() override{
@@ -63,120 +62,99 @@ public:
     }
 };
 
-
-// 多业务版本: m 
+// 多业务版本: m
 
 class PCMessagerLite : public PCMessagerBase {
 public:
     void Login(const string& username) override{
-        
-        cout<<"Lite Login"<<endl;
+
+        cout << "Lite Login: " << username << endl;
         PCMessagerBase::Connect();
-        //........
     }
     void SendMessage(const string& message) override{
-        
-        cout<<"Lite Send Message"<<endl;
+
+        cout << "Lite Send Message: " << message << endl;
         PCMessagerBase::WriteText();
-        //........
     }
     void SendPicture(const string& path) override{
-        
-        cout<<"Lite Send Picture"<<endl;
+
+        cout << "Lite Send Picture: " << path << endl;
         PCMessagerBase::DrawShape();
-        //........
     }
 };
-
 
 class PCMessagerPerfect : public PCMessagerBase {
 public:
-    
+
     void Login(const string& username) override{
-        
+
         PCMessagerBase::Connect();
         PCMessagerBase::PlaySound();
-        cout<<"Perfect  Login"<<endl;
-        
-        //........
+        cout << "Perfect Login: " << username << endl;
+
     }
     void SendMessage(const string& message) override{
-        
+
         PCMessagerBase::WriteText();
         PCMessagerBase::PlaySound();
-        cout<<"Perfect Send Message"<<endl;
-        //........
+        cout << "Perfect Send Message: " << message << endl;
     }
     void SendPicture(const string& path) override{
-        
+
         PCMessagerBase::DrawShape();
         PCMessagerBase::PlaySound();
-        cout<<"Perfect Send Picture"<<endl;
-        //........
+        cout << "Perfect Send Picture: " << path << endl;
     }
 };
-
-
 
 class MobileMessagerLite : public MobileMessagerBase {
 public:
  void Login(const string& username) override{
-        
-        cout<<"Lite Login"<<endl;
+
+        cout << "Lite Login: " << username << endl;
         MobileMessagerBase::Connect();
-        //........
     }
     void SendMessage(const string& message) override{
-        
-        cout<<"Lite Send Message"<<endl;
+
+        cout << "Lite Send Message: " << message << endl;
         MobileMessagerBase::WriteText();
-        //........
     }
     void SendPicture(const string& path) override{
-        
-        cout<<"Lite Send Picture"<<endl;
+
+        cout << "Lite Send Picture: " << path << endl;
         MobileMessagerBase::DrawShape();
-        //........
     }
 
 };
-
 
 class MobileMessagerPerfect : public MobileMessagerBase {
 public:
-    
+
       void Login(const string& username) override{
-        
+
         MobileMessagerBase::Connect();
         MobileMessagerBase::PlaySound();
-        cout<<"Perfect  Login"<<endl;
-        
-        //........
+        cout << "Perfect Login: " << username << endl;
+
     }
     void SendMessage(const string& message) override{
-        
+
         MobileMessagerBase::WriteText();
         MobileMessagerBase::PlaySound();
-        cout<<"Perfect Send Message"<<endl;
-        //........
+        cout << "Perfect Send Message: " << message << endl;
     }
     void SendPicture(const string& path) override{
-        
+
         MobileMessagerBase::DrawShape();
         MobileMessagerBase::PlaySound();
-        cout<<"Perfect Send Picture"<<endl;
-        //........
+        cout << "Perfect Send Picture: " << path << endl;
     }
-    
+
 };
-
-
-
-
 
 int main()
 {
-    
+
         auto pMsg =
             make_unique<MobileMessagerPerfect>();
 
@@ -185,6 +163,5 @@ int main()
         pMsg->SendMessage("hello"s);
         cout<<"---"<<endl;
         pMsg->SendPicture("/smile.jpg");
-
 
 }

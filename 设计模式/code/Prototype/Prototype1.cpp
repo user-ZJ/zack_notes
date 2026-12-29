@@ -1,84 +1,42 @@
-#pragma once
+#include <iostream>
 #include <memory>
-#include <map>
 #include <string>
-using namespace std;
+#include <utility>
+#include <vector>
 
-
-
-
-
-
-// Prototype
-struct Shape
-{
- 
-  virtual ~Shape() = default;
-
-  virtual void draw() = 0;
-
-  virtual unique_ptr<Shape> clone()=0;
-
-  
-
+struct Shape {
+    virtual ~Shape() = default;
+    virtual std::string draw() const = 0;
+    virtual std::unique_ptr<Shape> clone() const = 0;
 };
 
-
-
-struct Line : Shape
-{
-  int data;
-  string text;
- 
-  //前提：实现正确的拷贝构造
-  Line(const Line& r)=default;
-  Line& operator=(const Line& r)=default;
-
-  void draw() override
-  {
-    cout << "draw the line" << endl;
-  }
-
-   unique_ptr<Shape> clone() const override
-   {
-
-      // unique_ptr<Shape> p {new Line(*this))} ; //深拷贝、浅拷贝？
-      // return p;
-
-      return make_unique<Line>(*this);
-   }
-
+// 第一步，每种图形各自实现 clone，复制时保留具体类型和属性。
+struct Line final : Shape {
+    int length = 10;
+    std::string draw() const override { return "Line " + std::to_string(length); }
+    std::unique_ptr<Shape> clone() const override { return std::make_unique<Line>(*this); }
 };
 
-struct Rectangle : Shape
-{
-  void draw() override
-  {
-    cout << "draw the rectangle" << endl;
-  }
-
-  
-   unique_ptr<Shape> clone() const override
-   {
-      // unique_ptr<Shape> p {new Rectangle(*this))} ; //深拷贝、浅拷贝？
-      // return p;
-
-      return make_unique<Rectangle>(*this);
-   }
+struct Rectangle final : Shape {
+    std::string draw() const override { return "Rectangle"; }
+    std::unique_ptr<Shape> clone() const override { return std::make_unique<Rectangle>(*this); }
 };
 
-struct Circle : Shape
-{
-  void draw() override
-  {
-    cout << "draw the circle" << endl;
-  }
-
-   unique_ptr<Shape> clone() const override
-   {
-      // unique_ptr<Shape> p {new Circle(*this))} ; //深拷贝、浅拷贝？
-      // return p;
-
-      return make_unique<Circle>(*this);
-   }
+struct Circle final : Shape {
+    std::string draw() const override { return "Circle"; }
+    std::unique_ptr<Shape> clone() const override { return std::make_unique<Circle>(*this); }
 };
+
+int main() {
+    std::vector<std::unique_ptr<Shape>> shapes;
+    auto line = std::make_unique<Line>();
+    line->length = 25;
+    shapes.push_back(std::move(line));
+    shapes.push_back(std::make_unique<Rectangle>());
+    shapes.push_back(std::make_unique<Circle>());
+    for (const auto& shape : shapes) {
+        auto copy = shape->clone();
+        if (copy.get() == shape.get() || copy->draw() != shape->draw()) return 1;
+        std::cout << "Cloned " << copy->draw() << '\n';
+    }
+}

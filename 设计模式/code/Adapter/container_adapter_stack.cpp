@@ -1,171 +1,49 @@
+#include <concepts>
+#include <deque>
+#include <iostream>
+#include <utility>
+#include <vector>
 
-template <class _Tp, class _Container = deque<_Tp> > 
-class stack;
-
-template <class _Tp, class _Container>
-bool operator==(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y);
-
-template <class _Tp, class _Container>
-bool operator< (const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y);
-
-template <class _Tp, class _Container>
-class  stack
-{
-public:
-    typedef _Container                               container_type;
-    typedef typename container_type::value_type      value_type;
-    typedef typename container_type::reference       reference;
-    typedef typename container_type::const_reference const_reference;
-    typedef typename container_type::size_type       size_type;
-    static_assert((is_same<_Tp, value_type>::value), "" );
-
-protected:
-    container_type c;
+// 教学版栈适配器，展示标准容器的接口映射。调用 top、pop 前要求栈非空。
+template<class T, class Container = std::deque<T>>
+requires std::same_as<T, typename Container::value_type>
+class Stack {
+    Container items_;
 
 public:
-    
-    stack(): c() {}
+    Stack() = default;
+    explicit Stack(Container items) : items_(std::move(items)) {}
 
-    stack(const stack& __q) : c(__q.c) {}
+    bool empty() const { return items_.empty(); }
+    auto size() const { return items_.size(); }
+    decltype(auto) top() { return items_.back(); }
+    decltype(auto) top() const { return items_.back(); }
 
-    stack& operator=(const stack& __q) {c = __q.c; return *this;}
+    void push(const T& value) { items_.push_back(value); }
+    void push(T&& value) { items_.push_back(std::move(value)); }
 
-    stack(stack&& __q): c(std::move(__q.c)) {}
-
-    stack& operator=(stack&& __q)
-    {
-        c = std::move(__q.c); 
-        return *this;
+    template<class... Args>
+    decltype(auto) emplace(Args&&... args) {
+        return items_.emplace_back(std::forward<Args>(args)...);
     }
 
-    explicit stack(container_type&& __c) : c(std::move(__c)) {}
-
-    explicit stack(const container_type& __c) : c(__c) {}
-
-    template <class _Alloc>
-    explicit stack(const _Alloc& __a,
-                       _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(__a) {}
-
-    template <class _Alloc>
-        stack(const container_type& __c, const _Alloc& __a,
-              _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(__c, __a) {}
-
-    template <class _Alloc>
-        stack(const stack& __s, const _Alloc& __a,
-              _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(__s.c, __a) {}
-
-
-    template <class _Alloc>
-        stack(container_type&& __c, const _Alloc& __a,
-              _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(std::move(__c), __a) {}
-
-    template <class _Alloc>
-        stack(stack&& __s, const _Alloc& __a,
-              _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(std::move(__s.c), __a) {}
-
-    bool empty()     const      {return c.empty();}
-    
-    size_type size() const      {return c.size();}
-    
-    reference top()             {return c.back();}
-    
-    const_reference top() const {return c.back();}
-
-    void push(const value_type& __v) {c.push_back(__v);}
-    
-    void push(value_type&& __v) {c.push_back(std::move(__v));}
-
-    template <class... _Args>
-    decltype(auto) emplace(_Args&&... __args)
-    { 
-        return c.emplace_back(std::forward<_Args>(__args)...);
-    }
-
-    void pop() {c.pop_back();}
-
-    
-    void swap(stack& __s)
-    {
-        using std::swap;
-        swap(c, __s.c);
-    }
-
-    template <class T1, class _C1>
-    friend bool operator==(const stack<T1, _C1>& __x, const stack<T1, _C1>& __y);
-
-    template <class T1, class _C1>
-    friend bool operator< (const stack<T1, _C1>& __x, const stack<T1, _C1>& __y);
+    void pop() { items_.pop_back(); }
+    void swap(Stack& other) { items_.swap(other.items_); }
+    bool operator==(const Stack&) const = default;
 };
 
+template<class Container>
+Stack(Container) -> Stack<typename Container::value_type, Container>;
 
-template<class _Container,class = _EnableIf<!__is_allocator<_Container>::value>>
-stack(_Container) -> stack<typename _Container::value_type, _Container>;
-
-template<class _Container,
-         class _Alloc,
-         class = _EnableIf<!__is_allocator<_Container>::value>,
-         class = _EnableIf<uses_allocator<_Container, _Alloc>::value>
-         >
-stack(_Container, _Alloc)
-    -> stack<typename _Container::value_type, _Container>;
-
-
-template <class _Tp, class _Container>
-inline bool
-operator==(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y)
-{
-    return __x.c == __y.c;
+int main() {
+    Stack stack(std::vector<int>{1, 2});
+    stack.push(3);
+    stack.emplace(4);
+    const auto saved = stack;
+    for (int expected : {4, 3, 2, 1}) {
+        if (stack.empty() || stack.top() != expected) return 1;
+        std::cout << stack.top() << '\n';
+        stack.pop();
+    }
+    return stack.empty() && saved.size() == 4 && saved.top() == 4 ? 0 : 1;
 }
-
-template <class _Tp, class _Container>
-inline bool
-operator< (const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y)
-{
-    return __x.c < __y.c;
-}
-
-template <class _Tp, class _Container>
-inline bool
-operator!=(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y)
-{
-    return !(__x == __y);
-}
-
-template <class _Tp, class _Container>
-inline bool
-operator> (const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y)
-{
-    return __y < __x;
-}
-
-template <class _Tp, class _Container>
-inline bool operator>=(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y)
-{
-    return !(__x < __y);
-}
-
-template <class _Tp, class _Container>
-inline bool operator<=(const stack<_Tp, _Container>& __x, const stack<_Tp, _Container>& __y)
-{
-    return !(__y < __x);
-}
-
-template <class _Tp, class _Container>
-inline _EnableIf<__is_swappable<_Container>::value, void>
-swap(stack<_Tp, _Container>& __x, stack<_Tp, _Container>& __y)
-{
-    __x.swap(__y);
-}
-
-template <class _Tp, class _Container, class _Alloc>
-struct  uses_allocator<stack<_Tp, _Container>, _Alloc>
-    : public uses_allocator<_Container, _Alloc>
-{
-};
-
-

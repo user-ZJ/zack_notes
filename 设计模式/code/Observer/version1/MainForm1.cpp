@@ -1,20 +1,17 @@
-class MainForm : public Form
-{
-	// shared_ptr<TextBox> txtFilePath;
-	// shared_ptr<TextBox> txtFileNumber;
-	// shared_ptr<ProgressBar> progressBar;
-	ProgressBar* progressBar;
+#include "FileDownloader1.h"
 
+class MainForm {
 public:
-	void Button1_Click(){
+    ProgressBar bar;
 
-		string filePath = txtFilePath->getText();
-		int number = atoi(txtFileNumber->getText().c_str());
-
-		FileDownloader downloader(filePath, 
-			number, progressBar);
-
-		downloader.download();
-	}
+    void Button1_Click() {
+        FileDownloader downloader("photo.jpg", 4, bar);
+        downloader.download();
+    }
 };
 
+int main() {
+    MainForm form;
+    form.Button1_Click();
+    return form.bar.values == std::vector<float>{0.25f, 0.5f, 0.75f, 1.0f} ? 0 : 1;
+}

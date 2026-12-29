@@ -1,97 +1,45 @@
+#include "DocumentParts.h"
 
-struct Header{ };
-struct Page{ };
-struct Body{
-    vector<Page> pages;
-};
-struct Footer{  };
-
-class Document
-{
-
-    Header header;
-    Body body;
-    Footer footer;
-
-    
+// 第三步，独立的建造者负责格式，指挥者负责步骤，产品只保存结果。
+struct DocumentBuilder {
+    virtual ~DocumentBuilder() = default;
+    virtual std::string buildHeader() const = 0;
+    virtual std::string buildPage(const std::string& item) const = 0;
+    virtual std::string buildFooter() const = 0;
 };
 
-
-//**************************
-
-class DocumentBuilder{
+class Director {
 public:
-
-    virtual Header buildHeader()=0;
-    virtual Body buildBody()=0;
-    virtual Page buildPage(int index)=0;
-    virtual Footer buildFooter()=0;
-
+    DocumentParts buildDocument(const DocumentBuilder& builder,
+                                const std::vector<std::string>& items) const {
+        DocumentParts document;
+        document.header = builder.buildHeader();
+        for (const auto& item : items) document.pages.push_back(builder.buildPage(item));
+        document.footer = builder.buildFooter();
+        return document;
+    }
 };
 
-class Director{
-
-    unique_ptr<DocumentBuilder> builder;
-
-public:
-
-    void setBuilder(unique_ptr<DocumentBuilder>  newBuilder)
-    {
-        builder = std::move(newBuilder);
+struct HtmlBuilder final : DocumentBuilder {
+    std::string buildHeader() const override { return "<article>"; }
+    std::string buildPage(const std::string& item) const override {
+        return "<p>" + item + "</p>";
     }
-
-    unique_ptr<Document> buildDocument()  // 构建流程不变
-    {
-        
-        unique_ptr<Document>  doc= make_unique<Document>();
-
-        doc->header= builder->buildHeader();
-
-        int pageNumber=readPageNumber();
-        doc->body = builder->buildBody();
-
-        for (int i=0;i<pageNumber;i++)
-        {
-            doc->body.pages[i]=builder->buildPage(i);
-        }
-        doc->footer=builder->buildFooter();
-
-        return doc;
-    }
-    
-
+    std::string buildFooter() const override { return "</article>"; }
 };
 
-class HtmlBuilder: public DocumentBuilder{
-public:
-    Header buildHeader() override {
-        //######
+struct MarkdownBuilder final : DocumentBuilder {
+    std::string buildHeader() const override { return "# Report\n\n"; }
+    std::string buildPage(const std::string& item) const override {
+        return "- " + item + "\n";
     }
-    Body buildBody() override {
-        //######
-    }
-    Page buildPage(int index) override {
-        //######
-    }
-    Footer buildFooter() override{
-        //######
-    }
-
+    std::string buildFooter() const override { return "\n---"; }
 };
 
-class MarkdownBuilder: public DocumentBuilder{
-public:
-    Header buildHeader() override {
-        //@@@@@@
-    }
-    Body buildBody() override {
-        //@@@@@@
-    }
-    Page buildPage(int index) override {
-        //@@@@@@
-    }
-    Footer buildFooter() override{
-        //@@@@@@
-    }
-
-};
+int main() {
+    Director director;
+    const auto html = director.buildDocument(HtmlBuilder{}, topics);
+    const auto markdown = director.buildDocument(MarkdownBuilder{}, topics);
+    checkReport(html, expectedHtml);
+    checkReport(markdown, expectedMarkdown);
+}

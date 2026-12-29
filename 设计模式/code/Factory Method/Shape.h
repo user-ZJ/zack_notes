@@ -1,8 +1,5 @@
-
-#include <string>
+#pragma once
 #include <iostream>
-
-using namespace std;
 
 struct Shape
 {
@@ -12,7 +9,6 @@ struct Shape
 
 };
 
-
 //*************************
 
 struct Line : Shape
@@ -20,7 +16,7 @@ struct Line : Shape
 
   void draw() override
   {
-    cout << "draw the line" << endl;
+    std::cout << "draw the line" << std::endl;
   }
 
 };
@@ -29,7 +25,7 @@ struct Rectangle : Shape
 {
   void draw() override
   {
-    cout << "draw the rectangle" << endl;
+    std::cout << "draw the rectangle" << std::endl;
   }
 };
 
@@ -37,9 +33,6 @@ struct Circle : Shape
 {
   void draw() override
   {
-    cout << "draw the circle" << endl;
+    std::cout << "draw the circle" << std::endl;
   }
 };
-
-
-

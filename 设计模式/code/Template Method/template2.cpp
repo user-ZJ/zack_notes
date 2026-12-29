@@ -69,7 +69,7 @@ int main()
 	Library* pLib=new App(); 
 	
 	//1. 存储成本：虚表指针 + 虚表结构（共享)
-	//2. 调用成本: 间接指针辨析, 无法inline
+	//2. 虚调用可能带来间接调用开销；编译器能确定具体类型时可以去虚化并内联
 	pLib->run();
 
 	delete pLib;

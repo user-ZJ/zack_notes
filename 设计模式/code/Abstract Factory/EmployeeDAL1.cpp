@@ -1,44 +1,17 @@
+#include "EmployeeDB.h"
 
-class SqlConnection{};
-
-class SqlCommand{};
-
-class SqlDataReader{};
-
-class EmployeeDAO{
+// 第一步，数据访问层直接构造 MySQL 的连接、命令和读取器。
+class EmployeeDAO {
 public:
-    vector<EmployeeDO> GetEmployees(){
-        
-        unique_ptr<SqlConnection> connection=
-            make_unique<SqlConnection>();
-
-        connection->ConnectionString ("...");
-        connection->open();
-
-        unique_ptr<SqlCommand> command=
-            make_unique<SqlCommand>();
-        
-        command->CommandText("select...");
-        command->SetConnection(std::move(connection)); //关联性
-
-        vector<EmployeeDO> employees;
-
-        unique_ptr<SqlDataReader> reader = 
-            make_unique<SqlDataReader>();
-        reader->SetCommand(std::move(command));//关联性
-        while (reader->Read()){
-            //...
-        }
-
-    }
-
-    void UpdateEmployee()
-    {
-
-    }
-
-    void DeleteEmployee()
-    {
-
+    std::vector<std::string> getActiveEmployees() const {
+        SqlConnection connection;
+        SqlCommand command;
+        SqlDataReader reader;
+        return reader.readNames(connection, command);
     }
 };
+
+int main() {
+    EmployeeDAO dao;
+    checkNames(dao.getActiveEmployees(), "Alice");
+}

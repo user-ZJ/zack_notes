@@ -1,119 +1,55 @@
+#include "EmployeeDB.h"
+#include <memory>
 
-//数据库访问有关的基类
-class IDBConnection{   
+// 第三步，一次只选择一个驱动工厂，配套关系由该工厂维护。
+struct IDBFactory {
+    virtual ~IDBFactory() = default;
+    virtual std::unique_ptr<IDBConnection> createConnection() const = 0;
+    virtual std::unique_ptr<IDBCommand> createCommand() const = 0;
+    virtual std::unique_ptr<IDataReader> createReader() const = 0;
 };
-class IDBCommand{   
+
+struct SqlDBFactory final : IDBFactory {
+    std::unique_ptr<IDBConnection> createConnection() const override {
+        return std::make_unique<SqlConnection>();
+    }
+    std::unique_ptr<IDBCommand> createCommand() const override {
+        return std::make_unique<SqlCommand>();
+    }
+    std::unique_ptr<IDataReader> createReader() const override {
+        return std::make_unique<SqlDataReader>();
+    }
 };
-class IDataReader{  
+
+struct OracleDBFactory final : IDBFactory {
+    std::unique_ptr<IDBConnection> createConnection() const override {
+        return std::make_unique<OracleConnection>();
+    }
+    std::unique_ptr<IDBCommand> createCommand() const override {
+        return std::make_unique<OracleCommand>();
+    }
+    std::unique_ptr<IDataReader> createReader() const override {
+        return std::make_unique<OracleDataReader>();
+    }
 };
 
+class EmployeeDAO {
+    const IDBFactory& factory;
 
-
-class IDBFactory{   //系列工厂 MySQL -> Oracle-> SQL Server...
 public:
-    virtual unique_ptr<IDBConnetion> CreateDBConnection()=0;
-    virtual unique_ptr<IDBCommand> CreacteDBCommand()=0;
-    virtual unique_ptr<IDataReader> CreateDataReader()=0;
+    explicit EmployeeDAO(const IDBFactory& f) : factory(f) {}
 
-};
-
-
-//支持My SQL
-class SqlConnection: public IDBConnection{
-    
-};
-class SqlCommand: public IDBCommand{
-    
-};
-class SqlDataReader: public IDataReader{
-    
-};
-
-
-class SqlDBFactory:public IDBFactory{
-public:
-    unique_ptr<IDBConnection> CreateDBConnection() override
-    {
-
+    std::vector<std::string> getActiveEmployees() const {
+        auto connection = factory.createConnection();
+        auto command = factory.createCommand();
+        auto reader = factory.createReader();
+        return reader->readNames(*connection, *command);
     }
-
-    unique_ptr<IDBCommand> CreateDBCommand() override
-    {
-
-    }
-
-    unique_ptr<IDataReader> CreateDataReader() override
-    {
-
-    }   
- 
 };
 
-//支持Oracle
-class OracleConnection: public IDBConnection{
-    
-};
-
-class OracleCommand: public IDBCommand{
-    
-};
-
-class OracleDataReader: public IDataReader{
-    
-};
-
-class OracleDBFactory:public IDBFactory{
-public:
-    unique_ptr<IDBConnection> CreateDBConnection() override
-    {
-
-    }
-
-    unique_ptr<IDBCommand> CreateDBCommand() override
-    {
-
-    }
-
-    unique_ptr<IDataReader> CreateDataReader() override
-    {
-
-    }   
- 
-};
-
-
-
-//.........................
-
-class EmployeeDAO{
-    unique_ptr<IDBFactory> dbFactory;// SqlDBFactory, OracleDBFactory...
-    
-public:
-
-    EmployeeDAO(unique_ptr<IDBFactory> dbFactory):dbFactory(std:move(dbFactory))
-    {
-        
-    }
-
-
-    vector<EmployeeDO> GetEmployees(){
-        unique_ptr<IDBConnection> connection =
-            dbFactory->CreateDBConnection();
-        connection->ConnectionString("localhost...");
-
-        unique_ptr<IDBCommand> command =
-            dbFactory->CreateDBCommand();
-        command->CommandText("Select...");
-        command->SetConnection(std::move(connection)); //关联性
-
-        unique_ptr<IDBDataReader> reader =
-            dbFactory->CreateDataReader();
-        reader->SetCommand(std::move(command));//关联性
-        while (reader->Read()){
-
-        }
-
-    }
-
-
-};
+int main() {
+    SqlDBFactory sql;
+    OracleDBFactory oracle;
+    checkNames(EmployeeDAO(sql).getActiveEmployees(), "Alice");
+    checkNames(EmployeeDAO(oracle).getActiveEmployees(), "David");
+}

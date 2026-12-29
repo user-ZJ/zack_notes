@@ -1,51 +1,16 @@
-class IProgress{
-public:
-	virtual void DoProgress(float value)=0;
-	virtual ~IProgress(){}
-};
+#include "FileDownloader3.h"
 
+int main() {
+    FileDownloader downloader("sample.bin", 2);
+    auto log = std::make_shared<ConsoleNotifier>();
+    std::weak_ptr<ConsoleNotifier> probe = log;
+    downloader.addIProgress(log);
+    log.reset(); // 下载器仍持有日志接收者
+    downloader.download();
 
-class FileDownloader
-{
-	string m_filePath;
-	int m_fileNumber;
-
-	list<shared_ptr<IProgress>>  m_iprogressList; 
-	
-public:
-	FileDownloader(const string& filePath, int fileNumber) :
-		m_filePath(filePath), 
-		m_fileNumber(fileNumber){
-
-	}
-
-	void download(){
-		//1.下载动作
-
-		//2.设置进度
-		for (int i = 0; i < m_fileNumber; i++){
-			//...
-
-			float progressValue = m_fileNumber;
-			progressValue = (i + 1) / progressValue;
-			onProgress(progressValue);
-
-		}
-
-	}
-
-	void addIProgress(const shared_ptr<IProgress>& iprogress){
-		m_iprogressList.push_back(iprogress);
-	}
-
-	void removeIProgress(const shared_ptr<IProgress>& iprogress){
-		m_iprogressList.remove(iprogress);
-	}
-protected:
-	void onProgress(float value)  
-	{
-		for (auto& progress : m_iprogressList){
-			progress->DoProgress(value);
-		}
-	}
-};
+    auto surviving = probe.lock();
+    if (!surviving || surviving->calls != 2) return 1;
+    downloader.removeIProgress(surviving);
+    surviving.reset();
+    return probe.expired() ? 0 : 1;
+}

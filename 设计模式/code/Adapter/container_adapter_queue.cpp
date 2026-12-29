@@ -1,161 +1,53 @@
-template <class _Tp, class _Container = deque<_Tp> > 
-class  queue;
+#include <concepts>
+#include <deque>
+#include <iostream>
+#include <list>
+#include <utility>
 
-template <class _Tp, class _Container>
-bool operator==(const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y);
-
-template <class _Tp, class _Container>
-bool operator< (const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y);
-
-template <class _Tp, class _Container /*= deque<_Tp>*/>
-class  queue
-{
-public:
-    typedef _Container                               container_type;
-    typedef typename container_type::value_type      value_type;
-    typedef typename container_type::reference       reference;
-    typedef typename container_type::const_reference const_reference;
-    typedef typename container_type::size_type       size_type;
-    static_assert((is_same<_Tp, value_type>::value), "" );
-
-protected:
-    container_type c;
+// 教学版队列适配器。要求底层容器支持头部删除，排除缺少 pop_front 的 vector。
+template<class T, class Container = std::deque<T>>
+requires std::same_as<T, typename Container::value_type> &&
+         requires(Container& items) { items.pop_front(); }
+class Queue {
+    Container items_;
 
 public:
-    
-    queue()
-        _NOEXCEPT_(is_nothrow_default_constructible<container_type>::value)
-        : c() {}
+    Queue() = default;
+    explicit Queue(Container items) : items_(std::move(items)) {}
 
-    
-    queue(const queue& __q) : c(__q.c) {}
+    bool empty() const { return items_.empty(); }
+    auto size() const { return items_.size(); }
+    // 与标准队列一样，调用 front、back、pop 前要求队列非空。
+    decltype(auto) front() { return items_.front(); }
+    decltype(auto) front() const { return items_.front(); }
+    decltype(auto) back() { return items_.back(); }
+    decltype(auto) back() const { return items_.back(); }
 
-    
-    queue& operator=(const queue& __q) {c = __q.c; return *this;}
+    void push(const T& value) { items_.push_back(value); }
+    void push(T&& value) { items_.push_back(std::move(value)); }
 
-
-    queue(queue&& __q)
-        _NOEXCEPT_(is_nothrow_move_constructible<container_type>::value)
-        : c(std::move(__q.c)) {}
-
-    
-    queue& operator=(queue&& __q)
-        _NOEXCEPT_(is_nothrow_move_assignable<container_type>::value)
-        {c = std::move(__q.c); return *this;}
-
-    
-    explicit queue(const container_type& __c)  : c(__c) {}
-    
-    explicit queue(container_type&& __c) : c(std::move(__c)) {}
-
-    template <class _Alloc>
-        explicit queue(const _Alloc& __a,
-                       _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(__a) {}
-
-    template <class _Alloc>
-        queue(const queue& __q, const _Alloc& __a,
-                       _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(__q.c, __a) {}
-
-    template <class _Alloc>       
-        queue(const container_type& __c, const _Alloc& __a,
-                       _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(__c, __a) {}
-
-    template <class _Alloc>
-        queue(container_type&& __c, const _Alloc& __a,
-                       _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(std::move(__c), __a) {}
-
-    template <class _Alloc>
-        queue(queue&& __q, const _Alloc& __a,
-                       _EnableIf<uses_allocator<container_type, _Alloc>::value>* = 0)
-            : c(std::move(__q.c), __a) {}
-
-    bool      empty() const {return c.empty();}
-    
-    size_type size() const  {return c.size();}
-
-    reference       front()       {return c.front();}
-    
-    const_reference front() const {return c.front();}
-    
-    reference       back()        {return c.back();}
-    
-    const_reference back() const  {return c.back();}
-    
-    void push(const value_type& __v) {c.push_back(__v);}
-    
-    void push(value_type&& __v)      {c.push_back(std::move(__v));}
- 
-    template <class... _Args>
-        decltype(auto) emplace(_Args&&... __args)
-            { return c.emplace_back(std::forward<_Args>(__args)...);}
-    
-    void pop() {c.pop_front();}
-
-    
-    void swap(queue& __q)
-    {
-        using std::swap;
-        swap(c, __q.c);
+    template<class... Args>
+    decltype(auto) emplace(Args&&... args) {
+        return items_.emplace_back(std::forward<Args>(args)...);
     }
 
-    template <class _T1, class _C1>
-    friend bool operator==(const queue<_T1, _C1>& __x,const queue<_T1, _C1>& __y);
-
-    template <class _T1, class _C1>
-    friend bool operator< (const queue<_T1, _C1>& __x,const queue<_T1, _C1>& __y);
+    void pop() { items_.pop_front(); }
+    void swap(Queue& other) { items_.swap(other.items_); }
+    bool operator==(const Queue&) const = default;
 };
 
+template<class Container>
+Queue(Container) -> Queue<typename Container::value_type, Container>;
 
-template<class _Container,
-         class = _EnableIf<!__is_allocator<_Container>::value>>
-queue(_Container)-> queue<typename _Container::value_type, _Container>;
-
-
-
-template <class _Tp, class _Container>
-inline bool operator==(const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y)
-{
-    return __x.c == __y.c;
+int main() {
+    Queue queue(std::list<int>{1, 2});
+    queue.push(3);
+    queue.emplace(4);
+    const auto saved = queue;
+    for (int expected : {1, 2, 3, 4}) {
+        if (queue.empty() || queue.front() != expected) return 1;
+        std::cout << queue.front() << '\n';
+        queue.pop();
+    }
+    return queue.empty() && saved.size() == 4 && saved.back() == 4 ? 0 : 1;
 }
-
-template <class _Tp, class _Container>
-inline bool operator< (const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y)
-{
-    return __x.c < __y.c;
-}
-
-template <class _Tp, class _Container>
-inline bool operator!=(const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y)
-{
-    return !(__x == __y);
-}
-
-template <class _Tp, class _Container>
-inline bool operator> (const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y)
-{
-    return __y < __x;
-}
-
-template <class _Tp, class _Container>
-inline bool operator>=(const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y)
-{
-    return !(__x < __y);
-}
-
-template <class _Tp, class _Container>
-inline bool operator<=(const queue<_Tp, _Container>& __x,const queue<_Tp, _Container>& __y)
-{
-    return !(__y < __x);
-}
-
-template <class _Tp, class _Container>
-inline  _EnableIf<__is_swappable<_Container>::value, void>
-swap(queue<_Tp, _Container>& __x, queue<_Tp, _Container>& __y)
-{
-    __x.swap(__y);
-}
-

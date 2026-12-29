@@ -1,89 +1,44 @@
+#include "DocumentParts.h"
 
-struct Header{ };
-struct Page{ };
-struct Body{
-    vector<Page> pages;
-};
-struct Footer{  };
-
-
-class Document
-{
-    Header header;
-    Body body;
-    Footer footer;
-
+// 第二步，构造完成后调用模板方法，统一构建顺序。产品子类仍负责格式化。
+class Document : public DocumentParts {
 protected:
-    virtual Header buildHeader()=0;
-    virtual Body buildBody()=0;
-    virtual Page buildPage(int index)=0;
-    virtual Footer buildFooter()=0;
+    virtual std::string buildHeader() const = 0;
+    virtual std::string buildPage(const std::string& item) const = 0;
+    virtual std::string buildFooter() const = 0;
 
-public: 
+public:
+    virtual ~Document() = default;
 
-   
-
-    void buildDocument() // 构建流程不变
-    {
-
-        header= buildHeader(); //动态绑定
-
-        int pageNumber=readPageNumber();
-        body = buildBody();
-
-        for (int i=0;i<pageNumber;i++)
-        {
-            body.pages[i]=buildPage(i);
-        }
-        footer=buildFooter();
-
-        return doc;
-    }
-    
-
-};
-
-
-class HTMLDocument: public Document
-{
-protected:
-    Header buildHeader() override {
-        //######
-    }
-    Body buildBody() override {
-        //######
-    }
-    Page buildPage(int index) override {
-        //######
-    }
-    Footer buildFooter() override{
-        //######
-    }
-
-};
-
-class MarkdownDocument: public Document
-{
-protected:
-    Header buildHeader() override {
-        //@@@@@@
-    }
-    Body buildBody() override {
-        //@@@@@@
-    }
-    Page buildPage(int index) override {
-        //@@@@@@
-    }
-    Footer buildFooter() override{
-        //@@@@@@
+    void buildDocument(const std::vector<std::string>& items) {
+        header = buildHeader();
+        pages.clear();
+        for (const auto& item : items) pages.push_back(buildPage(item));
+        footer = buildFooter();
     }
 };
 
-int main(){
+struct HTMLDocument final : Document {
+    std::string buildHeader() const override { return "<article>"; }
+    std::string buildPage(const std::string& item) const override {
+        return "<p>" + item + "</p>";
+    }
+    std::string buildFooter() const override { return "</article>"; }
+};
 
-    MarkdownDocument doc{};
+struct MarkdownDocument final : Document {
+    std::string buildHeader() const override { return "# Report\n\n"; }
+    std::string buildPage(const std::string& item) const override {
+        return "- " + item + "\n";
+    }
+    std::string buildFooter() const override { return "\n---"; }
+};
 
-    doc.buildDocument();
-
-
+int main() {
+    HTMLDocument html;
+    MarkdownDocument markdown;
+    html.buildDocument(topics);
+    markdown.buildDocument(topics);
+    checkReport(html, expectedHtml);
+    checkReport(markdown, expectedMarkdown);
 }

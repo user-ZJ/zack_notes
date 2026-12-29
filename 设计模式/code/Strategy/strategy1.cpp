@@ -1,100 +1,48 @@
 #include <iostream>
-#include <string>
 #include <sstream>
-#include <memory>
+#include <string>
 #include <vector>
-using namespace std;
 
-enum class OutputFormat
-{
-  Markdown,
-  Html,
-  BDSL
-};
+enum class OutputFormat { Markdown, Html, Xml };
 
+// 改造前：列表头、条目和列表尾都要判断一次格式。
+class TextProcessor {
+    std::ostringstream oss;
+    OutputFormat format = OutputFormat::Markdown;
 
-
-class TextProcessor
-{
 public:
-  void clear()
-  {
-    oss.str("");
-    oss.clear();
-  }
-  void append_list(const vector<string>& items)
-  {
+    void clear() {
+        oss.str("");
+        oss.clear();
+    }
 
-    //开始
-    if(_format==OutputFormat::Html)
-      oss << "<ul>" << endl;
-    else if(_format==OutputFormat::Markdown)
-    {
-      oss << "*" << endl;
-    }
-    else if(...)
-    {
-        //...
-    }
-    
-    
-    //子项目
-    for (auto& item : items)
-    {
-      if(_format==OutputFormat::Html)
-      {
-          oss << "<li>" << item << "</li>" << endl;
-      }
-      else if(_format==OutputFormat::Markdown)
-      {
-          oss << " * * " << item << endl;
-      }
-       else if(...)
-      {
-          //...
-      }
-    
-  
-      
-    }
-  
-    //结束
-    if(_format==OutputFormat::Html)
-      oss << "</ul>" << endl;
-    else if(_format==OutputFormat::Markdown)
-    {
-      oss << "*" << endl;
-    }
-    else if(...)
-    {
-      //...
-    }
-    
-  }
+    void append_list(const std::vector<std::string>& items) {
+        if (format == OutputFormat::Html) oss << "<ul>\n";
+        else if (format == OutputFormat::Xml) oss << "<list>\n";
 
-  void set_output_format(const OutputFormat format)
-  {
-    _format=format;
-  }
-  string str() const { return oss.str(); }
-private:
-  ostringstream oss;
-  OutputFormat _format;
+        for (const auto& item : items) {
+            if (format == OutputFormat::Html) oss << "<li>" << item << "</li>\n";
+            else if (format == OutputFormat::Xml) oss << "<item>" << item << "</item>\n";
+            else oss << "* " << item << '\n';
+        }
+
+        if (format == OutputFormat::Html) oss << "</ul>\n";
+        else if (format == OutputFormat::Xml) oss << "</list>\n";
+    }
+
+    void set_output_format(OutputFormat value) { format = value; }
+    std::string str() const { return oss.str(); }
 };
 
-int main()
-{
-  // markdown
-  TextProcessor tp;
-  tp.set_output_format(OutputFormat::Markdown);
-  tp.append_list({"Software", "Design", "Pattern"});
-  cout << tp.str() << endl;
-
-  // html
-  tp.clear();
-  tp.set_output_format(OutputFormat::Html);
-  tp.append_list( {"Software", "Design", "Pattern"});
-  cout << tp.str() << endl;
-
-  return 0;
+int main() {
+    TextProcessor tp;
+    const std::vector<std::string> items{"Software", "Design", "Pattern"};
+    for (auto format : {OutputFormat::Markdown, OutputFormat::Html, OutputFormat::Xml}) {
+        tp.clear();
+        tp.set_output_format(format);
+        tp.append_list(items);
+        std::cout << tp.str();
+    }
+    return tp.str() == "<list>\n<item>Software</item>\n<item>Design</item>\n"
+                       "<item>Pattern</item>\n</list>\n" ? 0 : 1;
 }

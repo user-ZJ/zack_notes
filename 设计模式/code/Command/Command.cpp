@@ -1,106 +1,64 @@
+// 宏命令既能容纳其他命令，又能作为普通命令交给调用方。
 #include <iostream>
-#include <vector>
+#include <memory>
 #include <string>
-using namespace std;
+#include <utility>
+#include <vector>
 
-
-//对象表达行为
-class Command
-{
-public:
+struct Command {
     virtual void execute() = 0;
-    
+    virtual ~Command() = default;
 };
 
+struct Editor {
+    std::string text;
+    std::string clipboard;
+};
 
-class CopyCommand : public Command
-{
-    int id;
-    string arg;
+class CopyCommand final : public Command {
+    Editor& editor_;
 public:
-    CopyCommand(const string & a) : arg(a) {}
-    void execute() override
-    {
-        cout<< "#1 process..."<<arg<<endl;
+    explicit CopyCommand(Editor& editor) : editor_(editor) {}
+    void execute() override { editor_.clipboard = editor_.text; }
+};
+
+class CutCommand final : public Command {
+    Editor& editor_;
+public:
+    explicit CutCommand(Editor& editor) : editor_(editor) {}
+    void execute() override {
+        editor_.clipboard = std::exchange(editor_.text, "");
     }
 };
 
-class CutCommand : public Command
-{
-    int arg;
+class PasteCommand final : public Command {
+    Editor& editor_;
 public:
-    CutCommand(const int & a) : arg(a) {}
-    void execute() override
-    {
-        cout<< "#2 process..."<<arg<<endl;
+    explicit PasteCommand(Editor& editor) : editor_(editor) {}
+    void execute() override { editor_.text += editor_.clipboard; }
+};
+
+class MacroCommand final : public Command {
+    std::vector<std::unique_ptr<Command>> commands_;
+public:
+    void addCommand(std::unique_ptr<Command> command) {
+        if (command) commands_.push_back(std::move(command));
+    }
+    void execute() override {
+        for (auto& command : commands_) command->execute();
     }
 };
 
-class PasteCommand : public Command
-{
-    int arg;
-public:
-    PasteCommand(const int & a) : arg(a) {}
-    void execute() override
-    {
-        cout<< "#2 process..."<<arg<<endl;
-    }
-};
-        
-        
-class MacroCommand : public Command
-{
-    vector<unique_ptr<Command>> commands;
-public:
-    void addCommand( unique_ptr<Command> c) 
-    { commands.push_back(std::move(c)); }
+void process(Command& command) { command.execute(); }
 
-    void execute() override
-    {
-        for (auto &c : commands)
-        {
-            c->execute();
-        }
-    }
-};
-
-
-void process(const Command& command)
-{
-    
-}
-        
-
-template<typename T>
-class FuctionObject{
-public:
-    void operator()(T data)
-    {
-
-    }
-};
-
-
-        
-int main()
-{
-
-
-    auto cmd1=make_unique<CopyCommand>("Arg ###1");
-    auto cmd2=make_unique<CutCommand>(100);
-    
-    MacroCommand macro;
-    macro.addCommand(std::move(cmd1));
-    macro.addCommand(std::move(cmd2));
-    
-    macro.execute();
-    process(*cmd1);
-    process(macro);
-
-
-    vector<unique_ptr<Command>> vCommand;
-    vCommand.push_back(make_unique<CopyCommand>("Arg ###2"));
-    vCommand.push_back(make_unique<CutCommand>(200));
-    
-
+int main() {
+    Editor editor{"test", ""};
+    MacroCommand duplicate;
+    duplicate.addCommand(std::make_unique<CopyCommand>(editor));
+    duplicate.addCommand(std::make_unique<PasteCommand>(editor));
+    process(duplicate);
+    std::cout << editor.text << '\n';
+    CutCommand cut(editor);
+    process(cut);
+    return editor.text.empty() && editor.clipboard == "testtest" ? 0 : 1;
 }

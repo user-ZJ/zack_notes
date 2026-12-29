@@ -1,114 +1,55 @@
-//业务操作
-class Stream{
-     
-public：
-    virtual char Read(int number)=0;
-    virtual void Seek(int position)=0;
-    virtual void Write(char data)=0;
-    virtual ~Stream(){}
-};
+#include "ExampleStreams.h"
+#include <memory>
+#include <stdexcept>
 
-// 1+n+m
-
-//主体类
-class FileStream: public Stream{
+// 版本二：按接口组合。两种装饰器可以接收任何 Stream，仍有重复的持有与转发逻辑。
+class CryptoStream : public Stream {
 public:
-    char Read(int number) override {
-        //读文件流
-    }
-    void Seek(int position) override{
-        //定位文件流
-    }
-     void Write(char data) override{
-        //写文件流
+    explicit CryptoStream(std::unique_ptr<Stream> inner) : inner_(std::move(inner)) {
+        if (!inner_) {
+            throw std::invalid_argument("missing stream");
+        }
     }
 
+    char Read(std::size_t index) override {
+        std::cout << "crypto layer: read\n";
+        return inner_->Read(index);
+    }
+    void Seek(std::size_t position) override { inner_->Seek(position); }
+    void Write(char data) override {
+        std::cout << "crypto layer: write\n";
+        inner_->Write(data);
+    }
+
+private:
+    std::unique_ptr<Stream> inner_;
 };
 
-class NetworkStream :public Stream{
+class BufferedStream : public Stream {
 public:
-     char Read(int number) override{
-        //读网络流
+    explicit BufferedStream(std::unique_ptr<Stream> inner) : inner_(std::move(inner)) {
+        if (!inner_) {
+            throw std::invalid_argument("missing stream");
+        }
     }
-     void Seek(int position) override{
-        //定位网络流
+
+    char Read(std::size_t index) override {
+        return cache_.get(index, [&] { return inner_->Read(index); });
     }
-     void Write(char data) override{
-        //写网络流
+    void Seek(std::size_t position) override { inner_->Seek(position); }
+    void Write(char data) override {
+        cache_.clear();
+        inner_->Write(data);
     }
-    
+
+private:
+    std::unique_ptr<Stream> inner_;
+    ReadCache cache_;
 };
 
-class MemoryStream :public Stream{
-public:
-     char Read(int number) override{
-        //读内存流
-    }
-     void Seek(int position) override{
-        //定位内存流
-    }
-     void Write(char data) override{
-        //写内存流
-    }
-    
-};
-
-//扩展操作
-class CryptoStream: public Stream {
-
-    unique_ptr<Stream> ps;// =new FileSream, new Networkstream, ...
-public:
-    CryptoStream(unique_ptr<Stream> s):ps( std::move(s))
-    {
-
-    }
-
-     char Read(int number) override{
-       
-        //额外的加密操作...
-
-        ps->Read(number);//读文件流
-        
-        //额外的加密操作...
-
-    }
-     void Seek(int position) override{
-        //额外的加密操作...
-        ps->Seek(position);//定位文件流
-        //额外的加密操作...
-    }
-     void Write(byte data)override{
-        //额外的加密操作...
-        
-        ps->Write(data);//写文件流
-        //额外的加密操作...
-    }
-};
-
-
-class BufferedStream : public Stream{
-    unique_ptr<Stream> ps;// =new FileSream, new Networkstream, ...
-public:
-    BufferedStream(unique_ptr<Stream> s):ps( std::move(s))
-    {
-
-    }
-
-    //...
-};
-
-
-
-void Process(){
-
-    //编译时装配
-    //CryptoFileStream *fs1 = new CryptoFileStream();
-
-    //BufferedFileStream *fs2 = new BufferedFileStream();
-
-    //CryptoBufferedFileStream *fs3 =new CryptoBufferedFileStream();
-
-    unique_ptr<Stream> ps=make_unique<FileSteam>();
-    CryptoStream cs(ps);
-
+int main() {
+    auto buffered = std::make_unique<BufferedStream>(std::make_unique<FileStream>());
+    CryptoStream both(std::move(buffered));
+    CryptoStream network(std::make_unique<NetworkStream>());
+    return exercise(both) && network.Read(0) == 'n' ? 0 : 1;
 }

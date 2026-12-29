@@ -1,39 +1,22 @@
-class MainForm : public Form, public IProgress,
-	public enable_shared_from_this<MainForm>
-{
-	shared_ptr<TextBox> txtFilePath;
-	shared_ptr<TextBox> txtFileNumber;
-	shared_ptr<ProgressBar> progressBar;
+#include "FileDownloader2.h"
+
+class MainForm final : public IProgress, public std::enable_shared_from_this<MainForm> {
+    ProgressBar bar_;
 
 public:
-	void Button1_Click(){
+    void DoProgress(float value) override { bar_.setValue(value); }
 
-		string filePath = txtFilePath->getText();
-		int number = atoi(txtFileNumber->getText().c_str());
-
-
-		FileDownloader downloader(filePath, number);
-
-		shared_ptr<IProgress> ip1=make_shared<ConsoleNotifier>();
-		downloader.setProgress( ip1);
-
-
-		//shared_ptr<IProgress> ip2{this}; 错误！
-		shared_ptr<IProgress> ip2=shared_from_this(); 
-		downloader.setProgress( ip2); 
-
-		downloader.download();
-	}
-
-	void DoProgress(float value) override {
-		progressBar->setValue(value);
-	}
+    bool Button1_Click() {
+        FileDownloader downloader("photo.jpg", 4);
+        auto log = std::make_shared<ConsoleNotifier>();
+        downloader.setProgress(log);
+        downloader.setProgress(shared_from_this()); // 第二次设置会替换日志接收者
+        downloader.download();
+        return log->calls == 0 && bar_.values == std::vector<float>{0.25f, 0.5f, 0.75f, 1.0f};
+    }
 };
 
-class ConsoleNotifier : public IProgress {
-public:
-	void DoProgress(float value) override{
-		cout << ".";
-	}
-};
-
+int main() {
+    auto form = std::make_shared<MainForm>();
+    return form->Button1_Click() ? 0 : 1;
+}

@@ -1,112 +1,76 @@
 #include <iostream>
-#include <string>
-#include <sstream>
 #include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
-using namespace std;
 
+// 改造后：每种格式的规则集中到对应策略中。
+struct ListStrategy {
+    virtual ~ListStrategy() = default;
+    virtual void add_list_item(std::ostringstream& oss, const std::string& item) const = 0;
+    virtual void start(std::ostringstream&) const {}
+    virtual void end(std::ostringstream&) const {}
+};
 
+struct MarkdownListStrategy final : ListStrategy {
+    void add_list_item(std::ostringstream& oss, const std::string& item) const override {
+        oss << "* " << item << '\n';
+    }
+};
 
-class ListStrategy
-{
+struct HtmlListStrategy final : ListStrategy {
+    void start(std::ostringstream& oss) const override { oss << "<ul>\n"; }
+    void end(std::ostringstream& oss) const override { oss << "</ul>\n"; }
+
+    void add_list_item(std::ostringstream& oss, const std::string& item) const override {
+        oss << "<li>" << item << "</li>\n";
+    }
+};
+
+struct XMLListStrategy final : ListStrategy {
+    void start(std::ostringstream& oss) const override { oss << "<list>\n"; }
+    void end(std::ostringstream& oss) const override { oss << "</list>\n"; }
+
+    void add_list_item(std::ostringstream& oss, const std::string& item) const override {
+        oss << "<item>" << item << "</item>\n";
+    }
+};
+
+class TextProcessor {
+    std::ostringstream oss;
+    std::unique_ptr<ListStrategy> list_strategy;
+
 public:
-  virtual ~ListStrategy() = default;
-  virtual void add_list_item(ostringstream& oss, const string& item)=0;
-  virtual void start(ostringstream& oss)=0;
-  virtual void end(ostringstream& oss) =0;
+    explicit TextProcessor(std::unique_ptr<ListStrategy> strategy)
+        : list_strategy(std::move(strategy)) {
+        if (!list_strategy) throw std::invalid_argument("missing list strategy");
+    }
+
+    void clear() {
+        oss.str("");
+        oss.clear();
+    }
+
+    void append_list(const std::vector<std::string>& items) {
+        list_strategy->start(oss);
+        for (const auto& item : items) list_strategy->add_list_item(oss, item);
+        list_strategy->end(oss);
+    }
+
+    std::string str() const { return oss.str(); }
 };
 
-
-
-class MarkdownListStrategy : public ListStrategy
-{
-public:
-  void add_list_item(ostringstream& oss, const string& item) override
-  {
-    oss << " * * " << item << endl;
-  }
-
-  void start(ostringstream& oss) override {
-    oss << " * " << endl;
-  }
-  void end(ostringstream& oss) override {
-    oss << " * " << endl;
-  }
-};
-
-class HtmlListStrategy : public ListStrategy
-{
-public:
-  void start(ostringstream& oss) override
-  {
-    oss << "<ul>" << endl;
-  }
-
-  void end(ostringstream& oss) override
-  {
-    oss << "</ul>" << endl;
-  }
-
-  void add_list_item(ostringstream& oss, const string& item) override
-  {
-    oss << "<li>" << item << "</li>" << endl;
-  }
-};
-
-//扩展
-struct XMLListStrategy :  ListStrategy
-{
-  void add_list_item(ostringstream& oss, const string& item) override {}
-  void start(ostringstream& oss) override {}
-  void end(ostringstream& oss) override {}
-};
-
-class TextProcessor
-{
-public:
-
-
-  TextProcessor(unique_ptr<ListStrategy> ls):list_strategy(std::move(ls))
-  {
-   
-  }
-  void clear()
-  {
-    oss.str("");
-    oss.clear();
-  }
-
-  //稳定--> 复用
-  void append_list(const vector<string> items)
-  {
-    list_strategy->start(oss);
-    for (auto& item : items)
-      list_strategy->add_list_item(oss, item);
-    list_strategy->end(oss);//动态辨析
-  }
-
-
-  string str() const { return oss.str(); }
-private:
-  ostringstream oss;
-  
-  //ListStrategy list_s; 错误！
-  //ListStrategy* list_strategy;
-  unique_ptr<ListStrategy> list_strategy;
-};
-
-int main()
-{
-  // markdown
-  TextProcessor tp1(std::make_unique<MarkdownListStrategy>());
-  tp1.append_list({"Software", "Design", "Pattern"});
-  cout << tp1.str() << endl;
-
-
-  TextProcessor tp2(std::make_unique<HtmlListStrategy>());
-  tp2.append_list({"Software", "Design", "Pattern"});
-  cout << tp2.str() << endl;
-
-  getchar();
-  return 0;
+int main() {
+    const std::vector<std::string> items{"Software", "Design", "Pattern"};
+    TextProcessor markdown(std::make_unique<MarkdownListStrategy>());
+    TextProcessor html(std::make_unique<HtmlListStrategy>());
+    TextProcessor xml(std::make_unique<XMLListStrategy>());
+    for (auto processor : {&markdown, &html, &xml}) {
+        processor->append_list(items);
+        std::cout << processor->str();
+    }
+    return xml.str() == "<list>\n<item>Software</item>\n<item>Design</item>\n"
+                        "<item>Pattern</item>\n</list>\n" ? 0 : 1;
 }

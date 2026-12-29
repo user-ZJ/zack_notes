@@ -1,3 +1,4 @@
+#include <string>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -9,11 +10,11 @@ class Circle;
 class Triangle;
 
 class ShapeVisitor {
-    public:
+public:
+    virtual ~ShapeVisitor() = default;
     virtual void visit(Circle& c) = 0;
     virtual void visit(Triangle& d) = 0;
 };
-
 
 class Shape {
 public:
@@ -30,15 +31,12 @@ class Visitable : public Shape {
     public:
     using Shape::Shape;
     void accept(ShapeVisitor& v) override {
-        v.visit(static_cast<Derived&>(*this)); 
+        v.visit(static_cast<Derived&>(*this));
     }
 };
 
 class Circle : public Visitable<Circle> {
     using Visitable<Circle>::Visitable;
-
-
-
 
 };
 
@@ -49,20 +47,20 @@ class Triangle : public Visitable<Triangle> {
 
 class DrawingVisitor : public ShapeVisitor {
     public:
-    void visit(Circle& c) override { 
+    void visit(Circle& c) override {
         cout << "Draw : " << c.name() << " circle" << endl; }
-    void visit(Triangle& d) override { 
-        cout << "Draw : " << d.name() << " triangle" << endl; 
+    void visit(Triangle& d) override {
+        cout << "Draw : " << d.name() << " triangle" << endl;
     }
 };
 
 class ZoomingVisitor : public ShapeVisitor {
     public:
-    void visit(Circle& c) override { 
-        cout << "Zoom : " << c.name() << " circle" << endl; 
+    void visit(Circle& c) override {
+        cout << "Zoom : " << c.name() << " circle" << endl;
     }
-    void visit(Triangle& d) override { 
-        cout << "Zoom : " << d.name() << " triangle" << endl; 
+    void visit(Triangle& d) override {
+        cout << "Zoom : " << d.name() << " triangle" << endl;
     }
 };
 
@@ -72,14 +70,15 @@ int main() {
     v.push_back( make_unique<Circle>("pie"));
     v.push_back( make_unique<Triangle>("hill"));
     v.push_back( make_unique<Circle>("ring"));
- 
+
     DrawingVisitor dv;
 
     ZoomingVisitor zv;
 
-    for_each( v.begin(), v.end(), 
-      [=](auto& elem) mutable { 
+    for_each( v.begin(), v.end(),
+      [=](auto& elem) mutable {
         elem->accept(dv); // double dynamic dispatch
+        elem->accept(zv);
       }
     );
 }

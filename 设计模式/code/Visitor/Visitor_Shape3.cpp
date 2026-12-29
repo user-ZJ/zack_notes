@@ -1,8 +1,8 @@
+#include <string>
 #include <iostream>
 #include <memory>
 
 using namespace std;
-
 
 template<typename Derived>
 class Shape {
@@ -12,11 +12,10 @@ class Shape {
     const string& name() const { return name_; }
 
     template < typename Visitor>
-    void accept(Visitor& v) { 
+    void accept(Visitor& v) {
         v.visit(static_cast<Derived&>(*this));
     }
 };
-
 
 class Circle : public Shape<Circle> {
     public:
@@ -32,31 +31,27 @@ class Triangle : public Shape<Triangle> {
 
 class DrawingVisitor {
     public:
-    void visit(Circle& c) { 
-        cout << "Draw : " << c.name() << " circle" << endl; 
+    void visit(Circle& c) {
+        cout << "Draw : " << c.name() << " circle" << endl;
     }
-    void visit(Triangle& d) { 
-        cout << "Draw : " << d.name() << " triangle" << endl; 
+    void visit(Triangle& d) {
+        cout << "Draw : " << d.name() << " triangle" << endl;
     }
 };
 
 class ZoomingVisitor {
     public:
-    void visit(Circle& c) { 
-        cout << "Zoom : " << c.name() << " circle" << endl; 
+    void visit(Circle& c) {
+        cout << "Zoom : " << c.name() << " circle" << endl;
     }
-    void visit(Triangle& d) { 
-        cout << "Zoom : " << d.name() << " triangle" << endl; 
+    void visit(Triangle& d) {
+        cout << "Zoom : " << d.name() << " triangle" << endl;
     }
 };
 
 int main() {
 
-    vector<unique_ptr<Shape<?>>> v;
-
-    v.push_back( make_unique<Circle>("pie"));
-    v.push_back( make_unique<Triangle>("hill"));
-    
+    // 两种 Shape 特化没有共同基类，分别使用具体类型。异构容器见下一个版本。
     Circle c("pie");
     Triangle t("hill");
 

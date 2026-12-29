@@ -1,37 +1,23 @@
-#include <algorithm>
-#include <iterator>
-#include <list>
-#include <vector>
-#include <stack>
-#include <queue>
 #include <iostream>
-using namespace std;
+#include <list>
+#include <queue>
+#include <stack>
+#include <vector>
 
-int main()
-{
-    //stack<int> stk0;
-    //stack<int,deque<int>> stk1;
-    stack<int,vector<int>> stk1;
-    stk1.push(2);
-    stk1.push(4);
-    stk1.push(6);
-    stk1.push(8);
-    stk1.push(10);
+int main() {
+    // 栈只从尾部移除元素，vector 提供 pop_back()。
+    std::stack<int, std::vector<int>> stack;
+    // 队列从头部移除元素，需要 pop_front()。可以用 list 或默认的 deque。
+    std::queue<int, std::list<int>> queue;
+    for (int value : {2, 4, 6, 8, 10}) {
+        stack.push(value);
+        queue.push(value);
+    }
 
-    stk1.pop();
-    cout<<stk1.top()<<endl;
-    cout<<stk1.size()<<endl;
-
-    //queue<int> que1;
-    queue<int, vector<int>> que1;
-
-    que1.push(2);
-    que1.push(4);
-    que1.push(6);
-
-    que1.pop();
-    que1.front();
-    que1.back();
-
-
+    stack.pop();
+    queue.pop();
+    std::cout << "stack: top=" << stack.top() << ", size=" << stack.size() << '\n';
+    std::cout << "queue: front=" << queue.front() << ", back=" << queue.back() << '\n';
+    if (stack.size() != 4 || stack.top() != 8) return 1;
+    return queue.size() == 4 && queue.front() == 4 && queue.back() == 10 ? 0 : 1;
 }

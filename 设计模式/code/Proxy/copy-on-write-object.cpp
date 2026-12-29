@@ -1,48 +1,47 @@
+#include <cstddef>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <vector>
 
-class Widget {
-
+struct Widget {
+    int value;
 };
 
-class WidgetCOW
-{
-    using  BigObject = vector<Widget>;
-
-    shared_ptr<BigObject>      m_buffer;
-    size_t                  m_length;
-
-    void do_copy()
-    {
-        if( m_buffer.use_count() > 1 )
-        {
-            m_buffer = make_shared<BigObject>( *m_buffer );
-        }
-    }
+class WidgetCOW {
+    using BigObject = std::vector<Widget>;
 
 public:
+    explicit WidgetCOW(std::size_t count) : buffer_(std::make_shared<BigObject>(count)) {}
+    WidgetCOW(const WidgetCOW&) = default;
+    WidgetCOW& operator=(const WidgetCOW&) = default;
 
-    WidgetCOW(const WidgetCOW&& )=default;
- 
-    size_t length() const 
-    { return m_length; }
+    std::size_t length() const { return buffer_->size(); }
+    const Widget& operator[](std::size_t index) const { return buffer_->at(index); }
 
-    const Widget& operator[]( const size_t i ) const 
-    { return (*m_buffer)[i]; }
-
-    //更改函数
-    Widget& operator[]( const size_t i )
-    {
-        do_copy();
-        return (*m_buffer)[i];
+    // 所有修改都经过 set，避免可写引用在对象复制后绕过分离检查。
+    void set(std::size_t index, Widget widget) {
+        if (index >= length()) {
+            throw std::out_of_range("widget index");
+        }
+        if (buffer_.use_count() > 1) {
+            buffer_ = std::make_shared<BigObject>(*buffer_);
+        }
+        (*buffer_)[index] = widget;
     }
-    
+
+private:
+    std::shared_ptr<BigObject> buffer_;
 };
 
-int main(){
+int main() {
+    WidgetCOW first(2);
+    first.set(0, Widget{7});
+    WidgetCOW second = first;
+    if (!(&first[0] == &second[0])) return 1;
 
-    WidgetCOW c1;
-    WidgetCOW c2=c1;
-
-    c2[0]=Widget{};
-    
-
+    second.set(0, Widget{42});
+    if (&first[0] == &second[0]) return 1;
+    if (first[0].value != 7 || second[0].value != 42) return 1;
+    std::cout << first[0].value << " / " << second[0].value << '\n';
 }

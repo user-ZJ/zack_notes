@@ -1,46 +1,42 @@
+#include <atomic>
 #include <iostream>
-#include <string>
 #include <mutex>
+#include <thread>
 
-using namespace std;
 class Singleton {
-public:
-    // 获取Singleton实例的静态方法
-    static Singleton* getInstance() {
-        // 使用双检查锁确保在多线程环境下仅创建一次实例
-         if (instance == nullptr) {
-            std::lock_guard<std::mutex> lock(mutex);
-            if (instance == nullptr) {
-                instance = new Singleton();
-            }
-        }
-        return instance;
-    }
+    Singleton() = default;
+    ~Singleton() = default;
 
-    // 禁止拷贝构造函数和拷贝赋值操作符
+public:
     Singleton(const Singleton&) = delete;
     Singleton& operator=(const Singleton&) = delete;
 
-private:
-    // 将构造函数和析构函数声明为私有，以防止外部创建多个实例或者销毁实例
-    Singleton() {}
-    ~Singleton() {}
-
-    // 声明静态变量和互斥量
-    static Singleton* instance;
-    static std::mutex mutex;
+    // 教学对照：两次检查都访问原子指针，发布时用 release，读取时用 acquire。
+    // 函数内静态对象本身已支持安全初始化，实际项目直接使用 singleton.cpp 即可。
+    static Singleton& getInstance() {
+        static std::atomic<Singleton*> published{nullptr};
+        static std::mutex mutex;
+        Singleton* p = published.load(std::memory_order_acquire);
+        if (!p) {
+            std::lock_guard<std::mutex> lock(mutex);
+            p = published.load(std::memory_order_acquire);
+            if (!p) {
+                static Singleton object;
+                p = &object;
+                published.store(p, std::memory_order_release);
+            }
+        }
+        return *p;
+    }
 };
 
-// 初始化静态变量
-Singleton* Singleton::instance = nullptr;
-std::mutex Singleton::mutex;
-
-int main(){
-
-    Singleton* s1=Singleton::getInstance();
-    Singleton* s2=Singleton::getInstance();
-
-    cout<<s1<<endl;
-    cout<<s2<<endl;
-
+int main() {
+    Singleton* a = nullptr;
+    Singleton* b = nullptr;
+    std::thread first([&] { a = &Singleton::getInstance(); });
+    std::thread second([&] { b = &Singleton::getInstance(); });
+    first.join();
+    second.join();
+    if (a != b || a != &Singleton::getInstance()) return 1;
+    std::cout << "Both threads obtained the same instance\n";
 }

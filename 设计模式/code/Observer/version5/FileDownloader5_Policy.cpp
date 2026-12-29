@@ -1,99 +1,65 @@
-#include <list>
-#include <iostream>
-using namespace std;
+#include "../DownloadDemo.h"
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <memory>
 
+// 第五步：使用可调用对象，不要求每个观察者都继承 IProgress。
+template<class Observer>
+requires std::invocable<Observer&, float>
+class Subject {
+    std::map<std::size_t, std::shared_ptr<Observer>> observers_;
+    std::size_t nextId_ = 0;
 
-
-//标准库定义概念
-// template< class F, class... Args >
-// concept invocable =
-//   requires(F&& f, Args&&... args) {
-//     std::invoke(std::forward<F>(f), 
-// 			    std::forward<Args>(args)...);
-//   };
-
-
-
-template<typename Observer>
-class Subject
-{
-private:
-	list<Observer>  m_progressList;
-	
 protected:
-	void onUpdate(float value) {
-		for (auto& progress : m_iprogressList){
-			progress(value);
-		}
-	}
+    void onProgress(float value) {
+        const auto current = observers_;
+        for (const auto& entry : current) std::invoke(*entry.second, value);
+    }
 
 public:
-	void addIProgress(const Observer& progress){
-		m_progressList.push_back(progress);
-	}
-	void removeIProgress(const Observer& progress){
-		m_progressList.remove(progress);
-	}
+    // lambda 与 std::function 一般不能互相判等，使用订阅编号取消。
+    std::size_t addIProgress(Observer observer) {
+        const auto id = nextId_++;
+        observers_.emplace(id, std::make_shared<Observer>(std::move(observer)));
+        return id;
+    }
+
+    void removeIProgress(std::size_t id) { observers_.erase(id); }
 };
 
-
-
-template<typename Observer>
-class FileDownloader: public Subject<Observer>
-{
-	string m_filePath;
-	int m_fileNumber;
+template<class Observer>
+class FileDownloader : public Subject<Observer> {
+    DownloadDemo task_;
 
 public:
-	FileDownloader(const string& filePath, int fileNumber) :
-		m_filePath(filePath), 
-		m_fileNumber(fileNumber){
+    FileDownloader(const std::string& path, int chunks) : task_(path, chunks) {}
 
-	}
-	void download(){
-		//1.下载动作
-
-		//2.设置进度
-		for (int i = 0; i < m_fileNumber; i++){
-			//...
-			float progressValue = m_fileNumber;
-			progressValue = (i + 1) / progressValue;
-			onProgress(progressValue);//通知观察者
-		}
-
-	}
+    void download() {
+        task_.run([this](float value) { this->onProgress(value); });
+    }
 };
 
-
-//函数对象
-struct ProgressObserver{
-	void operator()(float value){
-		...
-	}
+struct ProgressObserver {
+    ProgressBar& bar;
+    void operator()(float value) const { bar.setValue(value); }
 };
 
-//std::functionn
-using ProgressHandler = std::function<void(float)>;
+int main() {
+    ProgressBar bar;
+    FileDownloader<ProgressObserver> single("single.bin", 2);
+    single.addIProgress(ProgressObserver{bar});
+    single.download();
+    if (bar.values != std::vector<float>{0.5f, 1.0f}) return 1;
 
-//lambda
-auto callback=[](float value){ 
-		  ...
-};
-
-
-int main(){
-
-
-	FileDownloader<ProgressObserver> fd2(...);//支持单一存储
-	ProgressObserver pob;
-	fd.addIProgress(pob);
-	fd.download();
-
-
-	FileDownloader<ProgressHandler> fd3;//支持多态存储（有性能成本）
-	fd2.addIProgress(pob);
-	fd2.addIProgress(callback);
-	fd2.removeIProgress(pob);
-	fd2.download();
-
+    // std::function 允许同一个容器保存函数对象和不同类型的 lambda。
+    int calls = 0;
+    FileDownloader<std::function<void(float)>> mixed("mixed.bin", 2);
+    const auto barId = mixed.addIProgress(ProgressObserver{bar});
+    mixed.addIProgress([&calls](float) { ++calls; });
+    mixed.download();
+    mixed.removeIProgress(barId);
+    mixed.download();
+    return calls == 4 && bar.values == std::vector<float>{0.5f, 1.0f, 0.5f, 1.0f} ? 0 : 1;
 }

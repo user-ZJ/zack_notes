@@ -1,10 +1,11 @@
 #include <memory>
+#include <utility>
 #include "GenericShape.h"
 
 using namespace std;
 
 template<typename T>
-struct ShapeFactory 
+struct ShapeFactory
 {
   template<typename... Args>
   unique_ptr<Shape> create(Args&& ... args)  {
@@ -23,7 +24,4 @@ int main(){
     ShapeFactory<Rectangle> s2;
     unique_ptr<Shape> p2=s2.create(10,20,100,200);
     p2->draw();
-
-    
-
 }

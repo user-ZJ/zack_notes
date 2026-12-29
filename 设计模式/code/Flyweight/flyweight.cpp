@@ -71,6 +71,7 @@ int main()
     shared_ptr< Widget > w3 = widgetFactory.get( "SZ003" );
 
 
+    if (widgetFactory.get("BJ001") != w1) return 1;
     w1.reset();
     w2.reset();
     w3.reset();

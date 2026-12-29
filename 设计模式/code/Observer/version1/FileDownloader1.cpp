@@ -1,32 +1,8 @@
-class FileDownloader
-{
-	string m_filePath;
-	int m_fileNumber;
-	ProgressBar* m_progressBar;//UI组件 ProgressBar-> Control -> Object
+#include "FileDownloader1.h"
 
-public:
-	FileDownloader(const string& filePath, 
-	int fileNumber, 
-	ProgressBar* progressBar) :
-		m_filePath(filePath), 
-		m_fileNumber(fileNumber),
-		m_progressBar(progressBar)
-	{
-	}
-	void download(){
-
-		//1.网络下载准备
-
-		//2.文件流处理
-
-		//3.设置进度条
-		for (int i = 0; i < m_fileNumber; i++){
-			//...
-			float progressValue = m_fileNumber;
-			progressValue = (i + 1) / progressValue;
-			
-			m_progressBar->setValue(progressValue);//抽象责任：进度通知
-		}
-		//4.文件存储
-	}
-};
+int main() {
+    ProgressBar bar;
+    FileDownloader downloader("sample.bin", 2, bar);
+    downloader.download();
+    return bar.values == std::vector<float>{0.5f, 1.0f} ? 0 : 1;
+}

@@ -36,7 +36,7 @@ class Label : public Control {
   }
 
    virtual ~Label() {
-        cout<<"~Lable"<<endl;
+        cout<<"~Label"<<endl;
    }
 
 
@@ -156,7 +156,7 @@ int main() {
         composite->add(c3);
 
         auto composite2=make_shared<ControlComposite>();
-        composite2->add(c2);
+        composite2->add(make_shared<Textbox>());
         composite->add(composite2);
 
     }

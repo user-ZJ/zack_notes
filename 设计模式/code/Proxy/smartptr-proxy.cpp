@@ -1,71 +1,47 @@
-
-#include <cstdlib>
-#include <cassert>
-#include <utility>
 #include <iostream>
+#include <memory>
+#include <string>
+#include <utility>
 
-
-
+// 教学用的独占所有权代理，仅管理单个 new 出来的对象。实际代码优先用 std::unique_ptr。
 template <typename T>
-class SmartPtr { 
-
+class SmartPtr {
 public:
-    explicit SmartPtr(T* p = nullptr) 
-            p_(p)
-    {}
-    
-    SmartPtr(SmartPtr&& rhs) 
-    {
-        p_=rhs.p_;
-        rhs.p_=nullptr;
-    }
+    explicit SmartPtr(T* p = nullptr) noexcept : p_(p) {}
+    SmartPtr(const SmartPtr&) = delete;
+    SmartPtr& operator=(const SmartPtr&) = delete;
 
-    SmartPtr& operator=(SmartPtr&& rhs) 
-    {
-        delete p_;
-        p_=rhs.p_;
-        rhs.p_=nullptr;
+    SmartPtr(SmartPtr&& rhs) noexcept : p_(rhs.release()) {}
 
+    SmartPtr& operator=(SmartPtr&& rhs) noexcept {
+        if (this != &rhs) {
+            delete p_;
+            p_ = rhs.release();
+        }
         return *this;
     }
 
+    ~SmartPtr() { delete p_; }
 
-    ~SmartPtr() { 
-        delete p_;
-    }
-    T* release() { 
-        T* temp=p_;
-        p_ = NULL; 
-        return temp    
-    }
-
-    T* get(){
-        return p_;
-    }
-
-    T* operator->() { return p_; }
-
-    const T* operator->() const { return p_; }
-
-    T& operator*() { return *p_; }
-
-    const T& operator*() const { return *p_; }
-
-
+    T* release() noexcept { return std::exchange(p_, nullptr); }
+    T* get() const noexcept { return p_; }
+    T* operator->() const noexcept { return p_; }
+    T& operator*() const noexcept { return *p_; }
 
 private:
     T* p_;
-    SmartPtr(const SmartPtr&) = delete;
-    SmartPtr& operator=(const SmartPtr&) = delete;
 };
 
-
-
-
 int main() {
-    
-    SmartPtr<int> p(new int(42));
-    std::cout << *p << std::endl;
+    SmartPtr<std::string> first(new std::string("hello"));
+    SmartPtr<std::string> second(std::move(first));
+    if (first.get() || !second.get() || second->size() != 5) return 1;
 
-    
+    SmartPtr<std::string> third(new std::string("old"));
+    third = std::move(second);
+    if (second.get() || !third.get() || *third != "hello") return 1;
+    std::cout << *third << '\n';
+
+    std::unique_ptr<std::string> owner(third.release());
+    if (third.get() || !owner || *owner != "hello") return 1;
 }

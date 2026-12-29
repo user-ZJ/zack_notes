@@ -1,85 +1,52 @@
-#include <vector>
-#include <memory>
-#include <map>
-#include <string>
 #include <iostream>
-using namespace std;
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
-
-
-
-struct Shape{
-  
-  virtual unique_ptr<Shape> clone() const=0;
-  virtual ~Shape() = default;
+struct Shape {
+    virtual ~Shape() = default;
+    virtual std::string draw() const = 0;
+    virtual std::unique_ptr<Shape> clone() const = 0;
 };
 
-template<typename T>
-struct ShapePrototype:  Shape
-{
+// 第二步，用 CRTP 将重复的克隆实现集中在一个模板里。
+// 只允许指定的派生类构造模板基类，避免单独构造基类后向下转换。
+template<class Derived>
+class ShapePrototype : public Shape {
+    friend Derived;
+    ShapePrototype() = default;
+    ShapePrototype(const ShapePrototype&) = default;
 
-   unique_ptr<Shape> clone() const override
-   {
-      return make_unique<T>(static_cast<const T&> (*this) ); // *this : ShapePrototype&
-
-      // return make_unique<Rectangle>(*this);
-      // return make_unique<Circle>(*this);
-      // return make_unique<Line>(*this);
-      
-   }
-
+public:
+    std::unique_ptr<Shape> clone() const final {
+        return std::make_unique<Derived>(static_cast<const Derived&>(*this));
+    }
 };
 
-
-struct Line : ShapePrototype<Line>
-{
-  int data;
-  string text;
- 
-  Line()=default;
-  //前提：实现正确的拷贝构造
-  Line(const Line& r)=default;
-
-  Line& operator=(const Line& r)=default;
-
-  void draw() 
-  {
-    cout << "draw the line" << endl;
-  }
-
-
-
+struct Line final : ShapePrototype<Line> {
+    int length = 10;
+    std::string draw() const override { return "Line " + std::to_string(length); }
 };
 
-struct Rectangle : ShapePrototype<Rectangle>
-{
-  void draw() 
-  {
-    cout << "draw the rectangle" << endl;
-  }
-
- 
+struct Rectangle final : ShapePrototype<Rectangle> {
+    std::string draw() const override { return "Rectangle"; }
 };
 
-struct Circle : ShapePrototype<Circle>
-{
-  void draw() 
-  {
-    cout << "draw the circle" << endl;
-  }
-
-
+struct Circle final : ShapePrototype<Circle> {
+    std::string draw() const override { return "Circle"; }
 };
 
-int main(){
-
-  vector< unique_ptr<Shape>> v;
-
-
-  v.push_back(make_unique<Line>());
-  v.push_back(make_unique<Rectangle>());
-  v.push_back(make_unique<Circle>());
-
-
-  
+int main() {
+    std::vector<std::unique_ptr<Shape>> shapes;
+    auto line = std::make_unique<Line>();
+    line->length = 25;
+    shapes.push_back(std::move(line));
+    shapes.push_back(std::make_unique<Rectangle>());
+    shapes.push_back(std::make_unique<Circle>());
+    for (const auto& shape : shapes) {
+        auto copy = shape->clone();
+        if (copy.get() == shape.get() || copy->draw() != shape->draw()) return 1;
+        std::cout << "Cloned " << copy->draw() << '\n';
+    }
 }
