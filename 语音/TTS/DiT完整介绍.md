@@ -1,8 +1,15 @@
+---
+myst:
+  heading_anchors: 3
+---
+
 # DiT 完整介绍
 
-## 缩写与术语说明
+在 F5-TTS 中，DiT 每次接收带噪频谱、文本和参考语音条件，预测一组覆盖整段语音的速度向量。求解器使用这些向量更新频谱，再把结果送回同一个 DiT。
 
-下表列出正文常用的缩写，按用途分组。正文只在必要时再次解释。
+第 3–4 节介绍预测目标和条件注入方式。第 7–9 节比较整段生成、语言模型后端和逐块生成三种用法。第 13–14 节讨论推理开销和流式延迟。
+
+## 缩写与术语说明
 
 **模型与架构**
 
@@ -31,7 +38,7 @@
 | ODE | Ordinary Differential Equation | 常微分方程，采样时沿速度场积分 |
 | CFG | Classifier-Free Guidance | 无分类器引导，组合条件与无条件预测 |
 | APG | Adaptive Projection Guidance | 自适应投影引导，LongCat-AudioDiT 用它替代传统 CFG |
-| NFE | Number of Function Evaluations | 函数评估次数，即网络调用次数 |
+| NFE | Number of Function Evaluations | 求解器的函数评估次数，CFG 分支的计算成本另计 |
 | SD3 | Stable Diffusion 3 | 采用 MMDiT 与 Rectified Flow 的文生图模型 |
 
 **语音任务与生成顺序**
@@ -40,7 +47,7 @@
 |---|---|---|
 | TTS | Text-to-Speech | 文本转语音 |
 | AR | Autoregressive | 自回归，按输出顺序逐段生成 |
-| NAR | Non-Autoregressive | 非自回归，不逐个输出时间 token |
+| NAR | Non-Autoregressive | 非自回归，沿输出时间轴并行预测，可多轮迭代 |
 | mel | mel spectrogram | 梅尔频谱，按人耳感知尺度压缩频率轴的声学表示 |
 | codec token | — | 神经音频编解码器产生的离散音频 token |
 | ASR | Automatic Speech Recognition | 自动语音识别，用于计算 WER 和 CER |
@@ -167,7 +174,7 @@ $$
 z_{\tau+\Delta\tau}=z_\tau+\Delta\tau\,v_\theta(z_\tau,\tau,c).
 $$
 
-该线性路径只是便于理解的示例。实际系统可能采用带非零终端噪声的路径、其他噪声分布或不同采样时间表。Rectified Flow 与 Flow Matching 密切相关，但二者包含的具体训练构造与后续重整流程并不完全相同。
+该线性路径只是便于理解的示例。实际系统可能采用带非零终端噪声的路径、其他噪声分布或不同采样时间表。关于直线插值、实际采样轨迹与 Rectified Flow 的关系，见 [Flow Matching 第 4 节](Flow%20Matching完整介绍.md#4-概率路径耦合与-rectified-flow)。
 
 SiT 在 DiT 骨干上系统研究插值路径、训练目标和采样方式，说明骨干与生成过程可以分别设计。[SiT 论文](https://arxiv.org/abs/2401.08740)
 
@@ -330,7 +337,7 @@ token 增加一倍时，注意力中的二次项约增至四倍，其他项并�
 | 2023 年 | PixArt-α、早期语音 Transformer 扩散 | 引入文本条件，探索不同模态 |
 | 2024 年 | SiT、SD3、Sora、F5-TTS | 解耦传输目标；发展多模态注意力、时空 patch 与语音流匹配 |
 | 2025 年 | MegaTTS 3、CosyVoice 3、Qwen2.5-Omni | 改进语音对齐、少步采样和分块声学生成 |
-| 2026 年的已核实例子 | LongCat-AudioDiT、M3-TTS | 波形 latent 生成和原生文本—语音双流交互 |
+| 2026 年 | LongCat-AudioDiT、M3-TTS | 波形 latent 生成和原生文本—语音双流交互 |
 
 这是一条代表性时间线，并非完整模型清单，也不表示每个后续模型都直接继承前一项。
 
@@ -410,7 +417,7 @@ F5-TTS、DiTTo-TTS 和 LongCat-AudioDiT 分别提供了不同表示与条件设�
                     解码得到波形
 ```
 
-语言模型负责顺序生成和内容组织，DiT 在后端还原声学细节。CosyVoice 3 与 Qwen2.5-Omni 是代表性实例。是否支持稳定流式输出，要检查 token 生成、DiT 掩码、分块策略和解码器的完整链路，不能仅凭结构名称判断。
+语言模型负责顺序生成和内容组织，DiT 在后端还原声学细节。[CosyVoice 3](CosyVoice完整介绍.md) 与 Qwen2.5-Omni 是代表性实例。判断系统能否稳定地流式输出，需要检查 token 生成、DiT 掩码、分块策略和解码器缓冲。
 
 ### 8.3 扩散自回归
 
@@ -482,7 +489,7 @@ M3-TTS 使用原生双流结构，保留文本和语音各自长度，通过 pac
 
 语音转换以已有语音为内容来源，在保留内容的同时改变说话人特征。典型条件包括内容编码、音高、源语音时间结构及目标参考音色。
 
-Seed-VC 是公开的零样本语音与歌声转换项目，官方仓库提供实时支持。两份基础资料中的“字节跳动 2026 年官方模型”归属说法缺乏该仓库支持，本文不沿用，也不把其延迟当作所有 DiT 语音转换系统的共同指标。[Seed-VC 官方仓库](https://github.com/Plachtaa/seed-vc)
+[Seed-VC](https://github.com/Plachtaa/seed-vc) 是公开的零样本语音与歌声转换项目，仓库提供实时推理实现。比较实时转换延迟时，需同时说明音频分块长度、设备和采样步数。
 
 ### 10.2 语音增强与统一前端
 
@@ -615,16 +622,11 @@ $$
 
 RTF 小于 1 表示平均生成速度快于播放，但不保证首包足够低。例如等完整段落生成后再播放，仍可能需要明显等待。
 
-### 14.2 一个有实验口径的性能例子
+### 14.2 如何区分骨干开销和采样开销
 
-F5-TTS 论文在 LibriSpeech-PC test-clean 上报告如下结果；其 RTF 使用 RTX 3090 生成 10 秒语音测量：
+在 [F5-TTS 的 LibriSpeech-PC 评测](F5-TTS完整介绍.md#112-librispeech-pc-评测)中，同一套 DiT 权重从 16 NFE 改为 32 NFE，RTF 约翻倍。模型参数量没有变化，耗时增加来自重复评估速度场。[原论文表 1](https://arxiv.org/html/2410.06885v3#S5)
 
-| 配置 | WER，越低越好 | SIM-o，越高越好 | RTF，越低越好 |
-|---|---:|---:|---:|
-| F5-TTS，16 NFE | 2.53% | 0.66 | 0.15 |
-| F5-TTS，32 NFE | 2.42% | 0.66 | 0.31 |
-
-该表说明同一论文设置下采样预算与性能的权衡，不应与其他系统在不同硬件上的 RTF 直接排名。NFE 是函数评估次数；若一次 guided evaluation 内含条件与无条件分支，实际网络计算还需额外计入。[F5-TTS 论文表 1](https://arxiv.org/html/2410.06885v3)
+要比较两种骨干，可固定输入帧数、批大小、精度、求解器和 CFG 配置，先测一次速度场评估的时间与峰值显存，再测完整合成的 RTF。前者便于定位注意力和前馈层的开销，后者还能反映采样次数与声码器对总耗时的影响。
 
 ## 15. 局限与研究方向
 
@@ -667,22 +669,20 @@ F5-TTS 论文在 LibriSpeech-PC test-clean 上报告如下结果；其 RTF 使�
 
 这些字段比单纯罗列模型名称更能说明技术路线，也更容易发现“使用流匹配所以是 DiT”“无时长模型所以无需长度”等分类错误。
 
-## 附录 A 基础资料中的主要修订
+## 附录 A 常见误解
 
-| 基础资料中的表述 | 本文采用的口径 |
+| 常见误解 | 如何判断 |
 |---|---|
 | DiT 是第一个 Transformer 扩散模型 | U-ViT 等先行工作更早公开，DiT 的贡献需按原论文界定 |
 | DiTTo-TTS 首次出现于 2024 年 12 月 | arXiv 首次提交为 2024 年 6 月 17 日 |
 | Sora 首次把 DiT 用于视频，使用固定的 4D 注意力 | 公开报告确认时空 latent patch 与 Transformer，未披露全部注意力实现 |
 | U-Net 只有局部感受野，DiT 必然更高效 | U-Net 可含注意力；效率取决于结构、长度和预算 |
 | 波形 latent 路线彻底没有中间表示 | 省去 mel，但仍有波形 latent 与解码器 |
-| Seed-VC 因名称被归为字节官方模型 | 按 Plachtaa/seed-vc 官方项目表述，不推断机构归属 |
+| 项目名称相近意味着出自同一机构 | 以论文署名和项目仓库为准，例如 [Seed-VC](https://github.com/Plachtaa/seed-vc) |
 | 任意 Transformer Flow Matching 都属于 DiT | 检查具体主干，区分 U-Net Transformer 与 DiT 家族 |
 | LongCat-AudioDiT 的论文日期一律写为 2026 年 4 月 | 首次 arXiv 提交为 2026 年 3 月 31 日，发布事件需另行区分 |
-| REPA 链接写为 arXiv:2410.02640 | 正确编号为 arXiv:2410.06940，前者对应另一篇图像压缩论文 |
+| REPA 是新的推理采样算法 | [REPA](https://arxiv.org/abs/2410.06940) 在训练中引入表示对齐目标 |
 | INT8 或缓存必然带来固定显存和速度收益 | 参数、激活、硬件和缓存策略不同，需实际测量 |
-
-对尚未核实的厂商内部架构、宣传性“首次”以及缺少协议的性能数字，本文未将其作为技术结论。两份基础资料中其他扩展模型可作为进一步查阅的线索，不据此声明为完整且已验证的最新模型清单。
 
 ## 附录 B 主要参考资料
 

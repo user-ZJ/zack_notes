@@ -6,9 +6,9 @@
 
 ## 1. 概述
 
-Qwen-TTS 是阿里巴巴 **Qwen 主品牌**下的语音合成（Text-to-Speech, TTS）产品线，不是单一模型权重。它从通义千问多模态模型的语音生成侧独立出来，做成专用合成服务，并与 FunAudioLLM / CosyVoice 并列存在：Qwen 主线先补齐音频理解，再补语音生成；CosyVoice 线从 2024 年 7 月起持续做合成与声音克隆。
+Qwen-TTS 是阿里巴巴 Qwen 团队的语音合成（Text-to-Speech, TTS）产品线，源于千问多模态模型的语音生成能力。阿里还维护另一条以监督语义 token 和条件流匹配为核心的合成路线，详见 [CosyVoice](CosyVoice完整介绍.md)。
 
-开源一代把 TTS 写成全因果的离散多码本语言模型：文本经大语言模型（Large Language Model, LLM）对齐后，由轻量卷积网络把码本还原为波形。闭源一代在此基础上重新引入流匹配（Flow Matching）和 48 kHz 超分声码器，用更高音质换取更高延迟。
+开源的 Qwen3-TTS-12Hz 用大语言模型（Large Language Model, LLM）预测每帧的多层码本索引，再由因果解码器还原波形。闭源的 Qwen-Audio-3.0-TTS 使用流匹配（Flow Matching）和 48 kHz 超分声码器。
 
 产品线按时间可分成三代，名称并不对应同一套权重：
 
@@ -22,7 +22,7 @@ Qwen-TTS 是阿里巴巴 **Qwen 主品牌**下的语音合成（Text-to-Speech, 
 
 1. **生成能力晚于理解能力。** 2023–2024 年的 Qwen-Audio、Qwen2-Audio 只做音频理解，不含 TTS。语音生成始于 2025 年 3 月的 Qwen2.5-Omni（Thinker-Talker）；独立商业接口 `qwen-tts` 的最早公开快照是 2025-04-10。2025 年 7 月起的方言更新、11–12 月的 Qwen3-TTS API 上架，都是后续迭代，不是产品线起点。
 2. **两套命名不是并列开源。** `Qwen3-TTS`（2026-01 开源）与 `Qwen-Audio-3.0-TTS`（2026-07，仅 API）是上下代关系。2026 年 8 月，自动语音识别（Automatic Speech Recognition, ASR）、TTS 与 Realtime 被统一到 `Qwen-Audio-3.0` 家族品牌下。
-3. **开源主线是一次去扩散化。** 系统从 25 Hz 单码本 + 分块扩散变换器（Diffusion Transformer, DiT）+ BigVGAN，收敛到 12.5 Hz 多码本 + MTP + 轻量因果卷积网络（Convolutional Network, ConvNet）。DiT 需要块级上下文，BigVGAN 带约 130 ms 右向前瞻（look-ahead），二者把延迟锁在约 190 ms 以上；12.5 Hz 全因果路径把开源 0.6B、并发 1 的首包压到约 97 ms。
+3. **解码器决定合成需要多少上下文。** Qwen3-TTS 论文的 25 Hz 单码本方案由分块扩散 Transformer（[DiT](DiT完整介绍.md)）和 [BigVGAN](BigVGAN完整介绍.md) 合成音频，需要等待后续 token。开源 12.5 Hz 多码本方案只用当前帧和左侧上下文，能逐帧解码。首包里有多长的音频、等待多久才能收到首包，见 §4.3。
 4. **开源权重与闭源 API 不是同一模型。** Artificial Analysis 盲测中，开源 `Qwen3-TTS` 的 Elo 为 926，闭源 `Qwen-Audio-3.0-TTS-Plus` 为 1241，相差约 315 分，对应两套技术栈。
 5. **榜单位置随时间变化。** 2026 年 7 月榜上 Plus 的 Elo 为 1237，位列第一，并与当时第二名 Simba 3.2（1234）在 95% 置信区间上重叠。截至 2026-09-04，第一名是 Cartesia Sonic 3.6（1282），Plus 以 1241 列第三。
 
@@ -54,7 +54,7 @@ Qwen 主线没有从合成缺口直接起步，而是先做音频理解：
 | 归属 | Qwen 团队 | 通义 / 达摩语音组（仓库现属 QwenAudio 组织） |
 | 开源 | 2026-01 首次开源 Qwen3-TTS（Apache-2.0） | 自 2024-07 持续开源（Apache-2.0） |
 | GitHub 热度（2026-09） | 约 13.1k star / 1.7k fork | 约 23.3k star / 2.66k fork |
-| 工程化 | vLLM-Omni 首日支持，目前仅离线推理 | TensorRT-LLM（约 4 倍加速）、vLLM、Docker + gRPC / FastAPI |
+| 工程化 | vLLM-Omni 支持离线推理，v0.18.0 提供在线服务与流式输出示例（见 §8.1） | TensorRT-LLM（约 4 倍加速）、vLLM、Docker + gRPC / FastAPI |
 | 生态 | 官方 `qwen-tts` pip、Gradio、微调脚本；ComfyUI / GGUF 为社区项目 | 被 LiveKit Agents、Pipecat 用作 TTS 组件；CV3-Eval 为常用学术基准 |
 | 百炼定位 | `Qwen-Audio-3.0-TTS-Plus`：内置音色 / 标准合成 | `CosyVoice-v3.5`：声音设计 / 复刻 |
 | 实时协议 | Qwen3-TTS 系列不支持 AOQ 客户端直连 | 支持 AOQ 客户端直连 |
@@ -103,7 +103,7 @@ Qwen-TTS 覆盖的能力包括：
 | 2025-07-15 | `qwen-tts-realtime` | 否，API | 双向流式 |
 | **2025-09-24** | Qwen3-Omni（云栖大会） | 是 | Thinker / Talker 改为混合专家（Mixture of Experts, MoE）；引入多码本、MTP、ConvNet Code2Wav 与 12.5 Hz |
 
-Qwen3-Omni 论文写明：相对 Qwen2.5-Omni，Talker 从单轨 codec 转为 MTP 多轨，Code2Wav 用轻量 ConvNet 替换分块 DiT，音频码率降至 12.5 Hz。这四项构成半年后 Qwen3-TTS 的技术栈。
+Qwen3-Omni 论文写明：相对 Qwen2.5-Omni，Talker 从单轨 codec 转为 MTP 多轨，Code2Wav 用轻量 ConvNet 替换分块 DiT，音频帧率降至 12.5 Hz。这四项构成Qwen3-TTS 的技术栈。
 
 ### 3.3 Qwen3-TTS 开源（2025-11 — 2026-01）
 
@@ -141,14 +141,16 @@ Qwen-Audio-3.0-TTS 仅通过 API 提供，未见开源计划。论文署名为 Q
 
 ### 4.1 开源主路径
 
-Qwen3-TTS 采用“离散多码本语言模型 + 轻量声码器”的两阶段结构，工程上拆为三个模块。Code2Wav 不依赖说话人向量提取，也不使用 DiT、流匹配或 HiFi-GAN，而是一条纯卷积路径。
+Qwen3-TTS-12Hz 将生成过程分成语音 token 预测和波形重建。Talker 和 Code Predictor 共同预测每帧的 16 个码本索引。根据[公开解码器配置](https://huggingface.co/Qwen/Qwen3-TTS-Tokenizer-12Hz/blob/main/config.json)，Code2Wav 结合了滑动窗口 Transformer 和因果卷积上采样，可直接从码本索引还原波形。
 
 ```mermaid
 flowchart LR
-    textOrRef["文本或参考音频"] --> talker["Talker Qwen3 dense"]
-    talker --> mtp["MTP Code Predictor"]
-    mtp --> code2wav["Code2Wav 因果 ConvNet"]
-    code2wav --> wave["24kHz 波形"]
+    textOrRef["文本与可选参考条件"] --> talker["Talker 预测第 0 层"]
+    talker --> mtp["MTP 补齐第 1 至 15 层"]
+    talker --> frame["完整的 16 层码本索引"]
+    mtp --> frame
+    frame --> code2wav["Code2Wav 滑窗 Transformer 与因果卷积"]
+    code2wav --> wave["24 kHz 波形"]
 ```
 
 模块规格来自开源 `config.json`。论文表述为 “Qwen3-TTS leverages the Qwen3 LM family”。Qwen3-1.7B 文本模型与 Qwen3-TTS-1.7B Talker 在层数、隐维和注意力头上对齐（28 层 / 2048 / 16 头 / 8 KV / 6144 / head_dim 128），与逐权重插值结果一致，1.7B 可由 Qwen3-1.7B 初始化，0.6B 可由 Qwen3-0.6B 初始化。
@@ -171,7 +173,7 @@ flowchart LR
 | 比特率 | 12.5 × 16 × 11 ≈ **2.2 kbps** |
 | 分层 | codebook 0 为语义层，由 WavLM 作教师监督；codebook 1–15 为 15 层 RVQ 声学层 |
 | 因果性 | 编码器与解码器全因果，无 look-ahead |
-| 解码器 | 轻量因果 ConvNet |
+| 解码器 | 8 层滑动窗口 Transformer + 因果卷积上采样 |
 
 在 LibriSpeech test-clean 上的重建指标：宽带感知语音质量评价（Perceptual Evaluation of Speech Quality, PESQ）3.21、窄带 PESQ 3.68、短时客观可懂度（Short-Time Objective Intelligibility, STOI）0.96、自动听感预测 UTMOS 4.16、说话人相似度（Speaker Similarity, SIM）0.95。
 
@@ -179,30 +181,37 @@ flowchart LR
 
 ### 4.3 Dual-Track 与首包延迟
 
-Dual-Track 的官方定义是：将**文本 token 与声学 codec token 沿 channel 维拼接**。模型每接收一个文本 token，即预测对应的声学 token，再由 Code2Wav 转为波形。25 Hz 与 12.5 Hz 是两条波形还原路线，分别对应未开源的分块 DiT 与开源的因果 ConvNet，并不是 Dual-Track 的两条轨。
+[Qwen3-TTS 技术报告 §3.1](https://arxiv.org/html/2601.15621v1#S3.SS1) 将文本 token 与语音 token 沿通道维拼接，称为 Dual-Track。25 Hz 和 12.5 Hz 两种 tokenizer 都可以使用这种双轨输入。
 
-论文 Table 2（并发 = 1）给出的首包延迟如下：
+[技术报告 §3.4 表 2](https://arxiv.org/html/2601.15621v1#S3.T2) 在内部 vLLM V0 引擎上测试流式合成，tokenizer 解码启用 `torch.compile` 和 CUDA Graph。下表摘录并发 1 和 6 的数据。**首包延迟 = 语言模型凑齐首包所需 token 的耗时（LM TTFP）+ tokenizer 单包解码耗时**。实时因子（RTF）表示合成耗时与音频时长之比。
 
-| 模型 | LM 首包时间（Time To First Packet, TTFP） | Tokenizer 解码 | 首包延迟 | 实时因子（Real-Time Factor, RTF） |
-|------|-------------------------------------------|----------------|----------|-----------------------------------|
-| 12Hz-**0.6B** | 93 ms | 4 ms | **97 ms** | 0.434 |
-| 12Hz-1.7B | 97 ms | 4 ms | **101 ms** | 0.463 |
-| 12Hz-0.6B（并发 6） | — | — | 299 ms | — |
-| 12Hz-1.7B（并发 6） | — | — | 333 ms | — |
+| 模型 | 并发 | LM TTFP | 单包解码 | 首包延迟 | RTF |
+|---|---:|---:|---:|---:|---:|
+| 12Hz-0.6B | 1 | 93 ms | 4 ms | **97 ms** | 0.288 |
+| 12Hz-1.7B | 1 | 97 ms | 4 ms | **101 ms** | 0.313 |
+| 12Hz-0.6B | 6 | 294 ms | 5 ms | 299 ms | 0.434 |
+| 12Hz-1.7B | 6 | 328 ms | 5 ms | 333 ms | 0.463 |
+| 25Hz-0.6B | 1 | 113 ms | 25 ms | 138 ms | 0.234 |
+| 25Hz-1.7B | 1 | 125 ms | 25 ms | 150 ms | 0.253 |
+| 25Hz-0.6B | 6 | 334 ms | 147 ms | 481 ms | 0.709 |
+| 25Hz-1.7B | 6 | 376 ms | 147 ms | 523 ms | 0.725 |
 
-官方博客将 97 ms 表述为端到端合成延迟，未绑定模型尺寸。按论文表格，该数字对应 **0.6B、并发 1**。一个语音包（speech packet）包含 4 个 token，对应 320 ms 音频；12 Hz 解码器只使用左上下文，token 到齐即可出波形；MTP 一次给出 16 层码本，因此第一个 codec 帧即可发声。
+比较两条路径时，还要区分**首包可播放的音频时长**和**用户等待首包的时间**。
+
+- **12.5 Hz** 每帧对应 80 ms 音频。解码器可以逐帧输出，实验为减少调度开销，每 4 帧打包一次，对应 320 ms 音频。0.6B 模型在并发 1 时用 97 ms 生成首包。
+- **25 Hz** 每个 token 对应 40 ms。DiT 要等 16 个 token 就绪才能生成前 8 个 token 对应的 320 ms 梅尔频谱。为 BigVGAN 留出约 130 ms 的右侧上下文后，首包可播放约 **190 ms** 的音频。0.6B 模型在并发 1 时用 138 ms 生成首包，稳定输出后每包包含 320 ms 音频。
 
 ### 4.4 三条波形还原路线
 
 | 维度 | 25 Hz（未开源） | 12.5 Hz（Qwen3-TTS 开源） | 流匹配 + 超分（Qwen-Audio-3.0-TTS） |
 |------|-----------------|---------------------------|-------------------------------------|
 | Tokenizer | 25 Hz 单码本，码本大小 32768，基于 Qwen2-Audio 继续预训练 | 12.5 Hz、16 层多码本，每层 2048 | 12.5 Hz 低帧率 tokenizer |
-| 波形还原 | 分块 DiT（流匹配）+ 改进 BigVGAN | 轻量因果 ConvNet（Code2Wav） | LLM + 流匹配 + 48 kHz 超分声码器 |
-| 首包延迟 | 140–500 ms；chunk=8 时需等待 16 token（320 ms），叠加 BigVGAN 约 130 ms look-ahead 后约 190 ms | **97 ms**（0.6B / 并发 1） | Flash 发布口径约 300 ms，百炼文档写 200 ms 以内 |
+| 波形还原 | 分块 DiT（流匹配）+ 改进 BigVGAN | 因果 Code2Wav（滑窗 Transformer + 卷积） | LLM + 流匹配 + 48 kHz 超分声码器 |
+| 首包延迟 | 138 / 150 ms（0.6B / 1.7B，并发 1） | **97 / 101 ms**（0.6B / 1.7B，并发 1） | Flash 发布口径约 300 ms，百炼文档写 200 ms 以内 |
 | 采样率 | — | 24 kHz | **48 kHz** |
-| 取舍 | 重建质量较高，延迟受块上下文限制 | 首包更低，音质上限低于扩散路线 | 音质优先，吞吐较低 |
+| 流式解码 | 需要右侧上下文 | 仅依赖当前帧及历史帧 | 云端延迟取决于合成、调度与网络条件 |
 
-闭源 Flash 的云端延迟高于开源 97 ms，是因为 Qwen-Audio-3.0-TTS 采用自回归 LLM + 分块流匹配（需多步常微分方程（Ordinary Differential Equation, ODE）采样）+ 48 kHz 超分 BigVGAN。12.5 Hz tokenizer 只降低自回归段成本，不消除流匹配与超分声码器的计算，云端测量还包含网络往返。
+云端 Flash 的服务响应时间还可能包含网络、排队和音频封装开销。对比私有部署与云服务时，应在同一客户端记录请求发出、首个音频包到达、开始播放三个时间点，并注明缓冲设置。
 
 ### 4.5 指令控制与细粒度标签
 
@@ -233,13 +242,15 @@ Qwen-Audio-3.0-TTS 论文给出 **86 个细粒度行内标签**，支持短语�
 
 ### 4.7 训练
 
-开源一代的训练数据规模为 **超过 500 万小时**，覆盖 10 种语言。训练分三阶段：
+[Qwen3-TTS 技术报告 §3.2](https://arxiv.org/html/2601.15621v1#S3.SS2) 将训练分成预训练和后训练。训练样本统一使用 ChatML 格式，说话人编码器与主干联合训练。预训练覆盖 10 种语言、超过 500 万小时的语音，依次进行以下三个阶段。
 
 1. **S1 通用预训练**
 2. **S2 高质量持续预训练（Continued Pre-Training, CPT）**，用于降低幻觉
 3. **S3 长上下文**：序列长度从 8,192 扩展到 32,768，并对长语音做上采样
 
-数据统一为 ChatML。说话人编码器与主干联合训练。Qwen-Audio-3.0-TTS 论文另述五阶段训练，细节见 arXiv:2607.23938，开源仓库不能复现该过程。
+后训练首先用多语言人工偏好对做直接偏好优化（DPO），再用基于规则的奖励进行 GSPO 训练，最后对特定说话人做轻量微调。
+
+闭源 Qwen-Audio-3.0-TTS 的五阶段训练另见[该模型的技术报告](https://arxiv.org/abs/2607.23938)。
 
 ---
 
@@ -262,10 +273,10 @@ Qwen-Audio-3.0-TTS 论文给出 **86 个细粒度行内标签**，支持短语�
 
 | 版本 | 流式形态 | 延迟 |
 |------|----------|------|
-| Qwen3-TTS 0.6B 开源 | 全因果，首帧可出声 | 首包 **97 ms**（论文 Table 2，并发 1） |
+| Qwen3-TTS 0.6B 开源 | 全因果，实验按 4 帧打包 | 首包 **97 ms**（论文 Table 2，并发 1） |
 | Qwen3-TTS 1.7B 开源 | 同上 | 首包 101 ms（并发 1）；并发 6 时 333 ms |
 | Qwen-Audio-3.0-TTS Flash | 云端 API | 发布口径约 **300 ms**；百炼模型页为 **200 ms 以内** |
-| 25 Hz 未开源路线 | 分块 DiT + BigVGAN | 约 190 ms 起 |
+| 25 Hz 未开源路线 | 分块 DiT + BigVGAN | 首包 138 ms（0.6B）或 150 ms（1.7B），并发 1 |
 
 97 ms 是论文给定条件下的自测值。消费级显卡上的 RTF 见 5.5 节。
 
@@ -331,7 +342,7 @@ Qwen-TTS 的位置可以概括为：主品牌标准合成、与 Omni 协同、�
 
 | 维度 | Qwen3-TTS 开源 | Qwen-Audio-3.0-TTS | CosyVoice 3 / 3.5 |
 |------|----------------|--------------------|-------------------|
-| 骨架 | 多码本 LLM + 因果 ConvNet，无流匹配 | LLM + 流匹配 + 48 kHz 超分 | 监督语义 token + LLM + 条件流匹配 + HiFT |
+| 骨架 | 多码本 LLM + 因果 Code2Wav | LLM + 流匹配 + 48 kHz 超分 | 监督语义 token + LLM + 条件流匹配 + HiFT |
 | 开源规模 | 1.7B / 0.6B | 无开源权重 | 主力 0.5B，另有 1.5B / 3.5 |
 | 流式 | 全因果；97 ms 为 0.6B / 并发 1 自测 | Flash 公开口径 200–300 ms | 2.0 起同一权重兼离线与流式，首包约 150 ms；3.5 约为 97.5 ms |
 | 控制 | Voice Design 与指令 | 86 标签 + Free-style | 情感、口音、发音修补、FreeStyle |
@@ -438,8 +449,9 @@ Plus 提供 48 kHz 输出和约 3 分钟一次合成，适合离线内容和品�
 
 - Qwen3-TTS 1.7B / 0.6B 推理权重（Hugging Face / GitHub，Apache-2.0）；
 - `qwen-tts` pip 包、Gradio 演示与微调脚本；
-- Tokenizer-12Hz 模型卡；
-- vLLM-Omni 支持，当前仅离线推理。
+- Tokenizer-12Hz 模型卡。
+
+部署可使用 vLLM-Omni 离线推理或在线服务。[v0.18.0 的 Qwen3-TTS 示例](https://docs.vllm.ai/projects/vllm-omni/en/v0.18.0/user_guide/examples/online_serving/qwen3_tts/)支持 HTTP 流式音频输出和 WebSocket 文本输入。HTTP 流式输出需在服务端启用 `async_chunk: true`，请求指定 `stream=true` 和 `response_format="pcm"`，客户端按 24 kHz 单声道、有符号 16 位 PCM 接收音频。该模式不支持调整 `speed`。
 
 ComfyUI 节点与 GGUF 量化来自社区。25 Hz 权重截至 2026 年 9 月未开源。常见路径是先用官方脚本验证克隆和 Voice Design，再决定继续本地服务或把流量放到百炼。
 
@@ -472,7 +484,7 @@ ComfyUI 节点与 GGUF 量化来自社区。25 Hz 权重截至 2026 年 9 月未
 | 方式 | 适用对象 | 说明 |
 |------|----------|------|
 | 百炼云 API | 需要服务等级协议（Service Level Agreement, SLA）、少运维 | 数据出域；受 RPM 与免费额度约束 |
-| 开源私有化（GPU） | 内网、研究、微调 | vLLM-Omni 目前承诺离线推理 |
+| 开源私有化（GPU） | 内网、研究、微调 | vLLM-Omni 可离线推理或提供在线服务，流式配置见 §8.1 |
 | WebUI / CLI | 试用与演示 | 不适合高并发 |
 | 社区量化（GGUF 等） | 小流量试验 | 需听测保真度 |
 | CosyVoice 云档 / Studio | 复刻与声音设计 | 与 Qwen-TTS 并列 |
@@ -495,7 +507,7 @@ RTX 3090 上，0.6B 的 RTF 约 0.86，1.7B 约 1.26；GTX 1080 上 0.6B 的 RTF
 ### 9.1 优势
 
 1. **技术来源连续**：Qwen3-TTS 是 Qwen3-Omni 语音侧的专用化，token 接口与 Omni 对齐。
-2. **开源全因果低首包**：12.5 Hz + MTP + 因果 ConvNet，0.6B / 并发 1 时首包 97 ms。
+2. **开源全因果低首包**：12.5 Hz + MTP + 因果 Code2Wav，0.6B / 并发 1 时首包 97 ms。
 3. **多语多方言覆盖**：开源 10 语 + 9 方言，闭源 16 语 + 约 20–21 个方言区。
 4. **控制接口完整**：Voice Design、行内标签、克隆和预设音色同属一条产品线。
 5. **产品配套齐全**：开源权重、百炼 API、`voice-enrollment`、示例库，以及与 ASR / Realtime / 千问 App 的统一入口。
@@ -566,4 +578,4 @@ Qwen-TTS 是通义千问将 Omni 语音侧独立成专用合成线的结果。20
 10. [阿里云百炼：声音复刻](https://help.aliyun.com/zh/model-studio/qwen-tts-voice-cloning)
 11. [alibabacloud-bailian-speech-demo](https://github.com/aliyun/alibabacloud-bailian-speech-demo)
 12. [Artificial Analysis Text-to-Speech Leaderboard](https://artificialanalysis.ai/text-to-speech)（榜面截至 2026-09-04）
-13. [vLLM-Omni TTS 支持说明](https://docs.vllm.com.cn/projects/vllm-omni/en/latest/user_guide/examples/offline_inference/text_to_speech/)
+13. [vLLM-Omni v0.18.0 的 Qwen3-TTS 在线服务与流式输出示例](https://docs.vllm.ai/projects/vllm-omni/en/v0.18.0/user_guide/examples/online_serving/qwen3_tts/)

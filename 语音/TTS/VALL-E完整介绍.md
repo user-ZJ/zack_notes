@@ -1,8 +1,13 @@
+---
+myst:
+  heading_anchors: 3
+---
+
 # VALL-E 完整介绍
 
 ## 1. 概述
 
-VALL-E 是 Microsoft Research Asia 于 2023 年提出的零样本文本转语音（Text-to-Speech, TTS）模型。它最重要的贡献不是单独发明了声音克隆，而是把 TTS 明确改写为一个与文本生成相似的**条件语言建模问题**：
+VALL-E 是 Microsoft Research Asia 于 2023 年提出的零样本文本转语音（Text-to-Speech, TTS）模型。它把 TTS 转换为**条件语言建模问题**，根据音素和参考语音提示预测离散声学码。
 
 ```text
 传统路线：文本 / 音素 → 连续 mel 频谱 → 声码器 → 波形
@@ -21,9 +26,9 @@ VALL-E： 文本 / 音素 + 参考语音 token → 离散声学 token → codec 
 | VALL-E R | 2024-06 | 文本忠实度与推理效率 | 音素单调对齐、codec merging |
 | MELLE | 2024-07 | 连续值自回归 TTS | 直接生成 mel 帧，绕开矢量量化 |
 | FELLE | 2025-02 | 连续值生成质量 | 自回归骨架结合 token-wise flow matching |
-| PALLE | 2025-04 | 并行化与低延迟 | 伪自回归动态 span + 低置信 token 重生成 |
+| PALLE | 2025-04 | 离散语义 token 并行生成 | 伪自回归动态 span + 低置信 token 重生成 |
 
-> **名称边界：**截至 2026 年 9 月，微软官方 VALL-E Family 页面列出了 VALL-E、VALL-E X、VALL-E R、VALL-E 2、MELLE、FELLE 和 PALLE，未发布名为“VALL-E 3”的正式版本。VioLA、SpeechX、RALL-E、LatentLM 和 VibeVoice 与这条路线密切相关，但不是都能算作 VALL-E 的正式代际。
+> **名称边界**：截至 2026 年 9 月，微软官方 VALL-E Family 页面列出了 VALL-E、VALL-E X、VALL-E R、VALL-E 2、MELLE、FELLE 和 PALLE，未发布名为“VALL-E 3”的正式版本。VioLA、SpeechX、RALL-E、LatentLM 和 VibeVoice 与这条路线密切相关，但不是都能算作 VALL-E 的正式代际。
 
 ---
 
@@ -116,15 +121,15 @@ VALL-E R 的发布日期略晚于 VALL-E 2，但编号并非简单代际顺序�
 
 同时，codec merging 对浅层离散码降采样，减少 AR 步数。官方报告推理时间节省超过 60%，WER 接近真实语音。它还允许使用独立韵律参考，增强音色与韵律的组合控制。
 
-### 3.7 从离散码转向连续值：MELLE、FELLE、PALLE（2024—2025）
+### 3.7 连续频谱与离散语义两条路线（2024—2025）
 
-后续工作开始反思：为音频压缩设计的矢量量化，是否一定是生成式 TTS 的最佳表示。
+区分这三项工作时，先看语言模型预测什么，再看如何还原波形。
 
 - **MELLE**：单阶段自回归生成连续 mel-spectrogram 帧，不再预测 VQ 索引；用 spectrogram flux loss 改善连续性，并通过潜变量采样保留生成多样性。
 - **FELLE**：在连续 mel token 上结合 token-wise flow matching，以 coarse-to-fine 流程改善时间和频率方向的连续性。
-- **PALLE**：在固定时间步内预测动态长度 span，以“伪自回归”保留时间顺序，同时获得更高并行度；第二阶段重生成低置信 token。论文报告最高约 10 倍推理加速，但结果受具体基准和配置约束。
+- **PALLE** 使用 [CosyVoice 2](CosyVoice完整介绍.md) 的 S3Tokenizer 提取 25 Hz 离散语义 token。模型一次预测一段长度可变的 token，第二阶段重新生成低置信度的部分。随后由条件流匹配模型生成连续 mel 频谱，再交给声码器还原波形。[PALLE 论文 §4](https://arxiv.org/html/2504.10352v3#S4)
 
-这三项工作说明 VALL-E Family 已从“一个 EnCodec 模型的连续升级”演化为围绕语言模型式 TTS 的多条表示和解码路线。
+MELLE 和 FELLE 直接在连续频谱上建模。PALLE 把并行化引入离散 token 预测，连续频谱出现在后续的声学重建阶段。
 
 ### 3.8 相关后续，但不是 VALL-E 3
 
@@ -147,7 +152,7 @@ flowchart LR
     encoder --> latent["低帧率连续表示"]
     latent --> rvq["8 层残差矢量量化"]
     rvq --> codes["T × 8 离散码"]
-    codes --> decoder["EnCodec / Vocos 解码"]
+    codes --> decoder["EnCodec 解码器"]
     decoder --> audioOut["合成波形"]
 ```
 
@@ -179,28 +184,27 @@ $$
 = 6000\ \text{bit/s}
 $$
 
-3 秒提示包含约 225 个时间帧，即八层合计约 1800 个离散索引。相比 72,000 个 24 kHz 波形采样点，它大幅降低了时间分辨率；相比文本 token，序列依然很长。
+3 秒提示包含约 225 个时间帧，即八层合计约 1,800 个离散索引。作为对照，原始录音在 24 kHz 下有 72,000 个采样点。第一层前缀只占这 1,800 个索引中的 225 个。
 
 ### 4.3 第一层为何用 AR，后七层为何用 NAR
 
-第一层码最能决定时长、停顿和主要声学轨迹，需要严格的时间依赖，因此使用 AR：
+设 $\mathbf{x}$ 为音素序列，$\tilde{\mathbf{c}}$ 为参考语音的八层提示码，$\mathbf{c}$ 为目标语音码。VALL-E 的 AR 模型只把参考语音的第一层码 $\tilde{\mathbf{c}}_{:,1}$ 作为声学前缀，沿时间轴逐帧生成目标第一层码。生成结束时也就确定了目标帧数 $T$。
 
 $$
-p(\mathbf{c}_{:,1}\mid \mathbf{x},\tilde{\mathbf{c}})
+p(\mathbf{c}_{:,1}\mid \mathbf{x},\tilde{\mathbf{c}}_{:,1})
 = \prod_{t=1}^{T}
-p(c_{t,1}\mid \mathbf{x},\tilde{\mathbf{c}},c_{<t,1})
+p(c_{t,1}\mid \mathbf{x},\tilde{\mathbf{c}}_{:,1},c_{<t,1})
 $$
 
-其中 $\mathbf{x}$ 是文本/音素条件，$\tilde{\mathbf{c}}$ 是参考语音码。
-
-后续码本主要补细节。在第 $j$ 层，NAR 模型已看到文本、声学提示和目标语音的较浅层码，可沿时间并行预测：
+后七层补充声学细节。预测第 $j$ 层时，NAR 模型读取音素、参考语音的全部八层提示码和目标语音已生成的前 $j-1$ 层码。
 
 $$
-p(\mathbf{c}_{:,j}\mid
+p(\mathbf{c}_{:,2:8}\mid\mathbf{x},\tilde{\mathbf{c}},\mathbf{c}_{:,1})
+=\prod_{j=2}^{8}p(\mathbf{c}_{:,j}\mid
 \mathbf{x},\tilde{\mathbf{c}},\mathbf{c}_{:,<j})
 $$
 
-因此“NAR”不是一次生成全部七层，而是执行七轮；每一轮内部的所有时间位置并行。
+这里的并行发生在时间轴上。NAR 共运行七轮，每轮并行预测当前层的 $T$ 个位置，再把结果交给下一轮。[VALL-E 论文 §4.2，式 (1)–(2)](https://arxiv.org/pdf/2301.02111#page=5)
 
 ---
 
@@ -215,12 +219,13 @@ flowchart LR
     promptAudio["约 3 秒参考语音"] --> encode["EnCodec 编码"]
     encode --> promptCodes["8 层提示码"]
     phonemes --> ar["AR Transformer"]
-    promptCodes --> ar
+    promptCodes -->|仅第 1 层| ar
     ar --> firstCode["目标第 1 层码"]
     firstCode --> nar["NAR Transformer × 7 轮"]
-    promptCodes --> nar
+    promptCodes -->|全部 8 层| nar
     phonemes --> nar
-    nar --> allCodes["目标 8 层码"]
+    firstCode --> allCodes["目标 8 层码"]
+    nar -->|第 2 至 8 层| allCodes
     allCodes --> codecDecoder["Codec 解码器"]
     codecDecoder --> waveform["目标波形"]
 ```
@@ -254,7 +259,7 @@ NAR Transformer 也采用 12 层、16 头和 1024 隐藏维度。训练时随机
 | 训练硬件 | 16 张 NVIDIA V100 32GB |
 | 训练步数 | 约 800k |
 
-> **60K 与 50K 的差异：**2023 arXiv 论文和官方演示页使用“60K hours”；2025 IEEE/ACM TASLP 期刊版摘要出现“50K hours”。两者属于版本口径差异，引用时应注明来源，不能混成一个精确不变的数字。
+> **60K 与 50K 的差异**：2023 arXiv 论文和官方演示页使用“60K hours”；2025 IEEE/ACM TASLP 期刊版摘要出现“50K hours”。两者属于版本口径差异，引用时应注明来源，不能混成一个精确不变的数字。
 
 LibriLight 原本缺少完整人工转写。论文用在 LibriSpeech 960 小时上训练的 ASR 系统产生伪标签，这让超大规模训练成为可能，也会把识别错误和有声书领域偏差带入 TTS。
 
@@ -320,7 +325,7 @@ G = 4: [c1,c2,c3,c4] → ...
 
 VALL-E R 直接处理“文本 token 与声学 token 没有强单调绑定”的结构问题。模型预测声学码时同时跟踪当前音素位置，并要求对齐只能向前推进。这样不仅改善 WER，也提供音素级可控性。
 
-Codec merging 则把浅层相邻码合并为更紧凑表示，减少最昂贵的 AR 时间步。相对仅靠采样策略的 VALL-E 2，VALL-E R 更像从架构上显式加入传统 TTS 已知有用的单调对齐归纳偏置。
+Codec merging 把浅层相邻码合并为更紧凑的表示，减少 AR 时间步。[VALL-E 2](https://arxiv.org/abs/2406.05370) 借助重复感知采样和分组码建模改善稳定性与效率。[VALL-E R](https://arxiv.org/abs/2406.07855) 还显式约束了音素与声学码的对齐顺序。
 
 ### 6.4 三者解决的问题不同
 
@@ -652,7 +657,7 @@ VALL-E R 官方提到为失语症等人群创建语音的潜力。更广泛的�
 | NaturalSpeech 2/3 | codec latent / 因子化表示 | diffusion | 高保真、属性建模灵活 | 多步生成和工程复杂度 |
 | Voicebox | 连续表示 | 非自回归 flow matching | 编辑、去噪、多语言统一 | 与 VALL-E 的 AR codec 路线不同 |
 | MELLE / FELLE | 连续 mel token | AR / AR + flow | 避免 VQ 保真损失 | 连续概率建模与求解成本 |
-| PALLE | 动态 span token | 伪 AR + 并行修复 | 更高并行度 | 置信度调度和实现更复杂 |
+| PALLE | 25 Hz 离散语义 token | 伪 AR + 并行修复 | 更高并行度 | 置信度调度和实现更复杂 |
 
 ### 12.1 VALL-E 与 AudioLM
 
@@ -660,9 +665,9 @@ AudioLM 更早展示了将音频离散化并进行分层语言建模，重点是
 
 ### 12.2 VALL-E 与现代 flow/diffusion TTS
 
-VALL-E 的离散 AR 模型天然适合 next-token scaling 和采样，却承担长序列误差累积。Flow/diffusion 模型通常可并行生成连续帧，编辑与全局一致性更灵活，但需要数值求解、时长或对齐条件，并可能增加部署复杂度。
+VALL-E 的第一层码逐帧生成，长句中可能累积预测误差。[F5-TTS](F5-TTS完整介绍.md) 先估计总长度，再并行更新整段连续频谱，推理成本取决于序列长度和速度场评估次数。
 
-后来的系统经常混合两者：语言模型负责语义/粗 token，flow 或 diffusion 负责声学细节。MELLE、FELLE、LatentLM 也说明微软自身在探索超越固定 EnCodec 多码本的表示。
+PALLE 等混合系统先由语言模型生成离散语义 token，再用连续生成模型补充声学细节。不同生成顺序与中间表示的组合见 [Flow Matching 第 10 节](Flow%20Matching完整介绍.md#10-语音系统的结构分类)。
 
 ---
 
@@ -744,7 +749,7 @@ VALL-E 的历史意义在于：它证明了大规模 TTS 可以不再围绕“�
 - VALL-E X 把它扩展到中英跨语言生成；
 - VALL-E 2 用重复感知采样和分组建模改善稳定性与长度；
 - VALL-E R 用显式单调对齐和 codec merging 处理文本忠实度与速度；
-- MELLE、FELLE、PALLE 开始在连续表示、flow matching 和并行生成上寻找下一步。
+- MELLE 和 FELLE 探索连续频谱建模，PALLE 探索离散语义 token 的并行生成。
 
 应用上，VALL-E 影响了个性化 TTS、跨语言配音、语音翻译、编辑、内容生成、数据增强和无障碍语音。但微软没有公开原始权重或产品接口，现有可运行版本主要来自社区，质量和许可不能与论文模型画等号。
 

@@ -16,7 +16,7 @@ BigVGAN 是首尔大学与 NVIDIA 合作提出的生成对抗网络（GAN）神�
 
 v1 只在 LibriTTS 的完整训练集上学习干净英语语音，却能在歌声、乐器、笑声和带噪声的未见语言上保持可用质量。这不是“模型自己会做语音克隆或多语 TTS”，而是：给定一张域外梅尔，它仍能把频谱较忠实地渲染成波形。
 
-2024 年 7 月，同一官方仓库发布 BigVGAN-v2；9 月的 v2.4 把预训练权重更新到 500 万步，并标明这是 v2 检查点的最终发布。v2 换用多尺度子带常数 Q 变换判别器（MS-SB-CQTD）和多尺度梅尔损失，训练数据扩大到官方所说的 100 倍以上（多语言语音、环境声、乐器），并提供最高 44 kHz、512 倍上采样的检查点，以及融合上采样与激活的 CUDA 核。
+2024 年 7 月，同一官方仓库发布 BigVGAN-v2；9 月的 v2.4 把预训练权重更新到 500 万步，并标明这是 v2 检查点的最终发布。v2 保留多周期判别器，将多分辨率谱判别器换成多尺度子带常数 Q 变换判别器（MS-SB-CQTD），并采用多尺度梅尔损失，训练数据扩大到官方所说的 100 倍以上（多语言语音、环境声、乐器），并提供最高 44.1 kHz、512 倍上采样的检查点，以及融合上采样与激活的 CUDA 核。
 
 今天，BigVGAN 及其 v2 检查点仍是开源 TTS 里最常见的通用波形后端之一。Vocos、HiFTNet、免 GAN 的相位预测方案，以及 EnCodec、DAC、X-Codec 一类离散编解码器，已经从效率、训练稳定性和语音大模型接口上分流了部分场景。理解 BigVGAN，重点不再是把它写成“唯一的 SOTA 声码器”，而是看清周期偏置、抗混叠和大规模数据各自解决了什么问题。
 
@@ -84,7 +84,7 @@ $$
 | HiFi-GAN V1/V2/V3 | 2020 | Kakao 声码器的三档配置，与 BigVGAN-v2 无关 |
 | HiFi-GAN-2 | 2021 | Adobe/Princeton 的语音增强工作，不是声码器版本 |
 
-14M 与 112M 是 **v1 论文里的两档生成器**，不是 v2 才把通道从 512 扩到 1536。v2 的 44 kHz、512 倍上采样检查点参数量约为 122M。
+14M 与 112M 是 **v1 论文里的两档生成器**，不是 v2 才把通道从 512 扩到 1536。v2 的 44.1 kHz、512 倍上采样检查点参数量约为 122M。
 
 ---
 
@@ -92,7 +92,7 @@ $$
 
 ### 3.1 沿用 HiFi-GAN 的三类损失，替换一条判别器
 
-v1 的训练目标与 HiFi-GAN 相同，唯一结构性改动是把多尺度时域判别器（MSD）换成 UnivNet 的多分辨率谱判别器（MRD）。生成器仍同时接受：
+v1 沿用 [HiFi-GAN](HiFi-GAN完整介绍.md) 的三类训练损失。判别器部分保留 MPD，将多尺度时域判别器（MSD）换成 UnivNet 的多分辨率谱判别器（MRD）。生成器接受以下三类监督。
 
 - 最小二乘对抗损失；
 - 判别器特征匹配损失；
@@ -259,14 +259,14 @@ BigVGAN 把每次 Snake 包成抗混叠非线性：
 2. 在更高采样率上做 Snake；
 3. 再低通并 2 倍下采样，回到原分辨率。
 
-低通截止取当前特征采样率的一半对应频率。设当前宽度对应采样率 $s$、倍率 $m=2$，截止为 $s/(2m)$；Kaiser 窗长 $n=6m$，形状参数按 Oppenheim & Schafer 的经验公式由过渡带宽度近似。上采样用转置卷积实现同一组滤波核，下采样用普通卷积。
+设上采样前的特征采样率为 $f_s$，倍率为 $m=2$。在采样率为 $mf_s$ 的高分辨率网格上，[官方滤波器](https://github.com/NVIDIA/BigVGAN/blob/main/alias_free_activation/torch/resample.py#L9-L49) 的归一化截止频率为 $1/(2m)=0.25$，对应原网格的奈奎斯特频率 $f_s/2$。默认 Kaiser 窗长为 $6m=12$。上采样用转置卷积实现滤波，下采样用普通卷积。
 
 必须分清两套“上采样”：
 
 - **生成器级上采样**：转置卷积按 $[8,8,2,2]$ 或 $[4,4,2,2,2,2]$ 把梅尔帧拉到波形长度；
-- **激活级 2 倍上/下采样**：只发生在 AMP 残差层内部，用来安全地施加非线性。
+- **激活级 2 倍上/下采样**用于 AMP 残差层和输出卷积前的 `activation_post`，抑制非线性引入的混叠，处理前后时间长度相同。
 
-把 AMP 写成“先 8 倍上采样再 Snake 再下采样”会把两级混在一起。论文还试过把生成器级转置卷积也改成抗混叠上采样，大规模训练会早崩，因此最终只抗混叠激活，不上采样层。
+例如，某一级将 100 帧特征上采样 8 倍后得到 800 个时间位置。激活内部临时升到 1600 个位置，滤波后又降到 800 个。后一级接收的仍是 800 个位置。
 
 ### 3.8 v2 对损失和判别器的补充
 
@@ -275,7 +275,7 @@ BigVGAN-v2 没有新的会议论文系统报告消融。按官方仓库和 NVIDI
 - 使用 Gu 等人提出的 **多尺度子带 CQT 判别器（MS-SB-CQTD）**，在常数 Q 变换域按子带审查谐波结构；
 - 使用 Vocos / DAC 路线中的 **多尺度梅尔谱损失**，在多个 FFT 分辨率上做梅尔 L1，而不只依赖单一 hop 的重建。
 
-官方表述没有逐条声明“MPD 已被删除”。生成器仍是 AMP 骨架。讨论 v2 时，应把它看成训练目标与数据配方的升级，而不是另一套从零发明的网络。
+以 [v2 的 24 kHz 配置](https://github.com/NVIDIA/BigVGAN/blob/main/configs/bigvgan_v2_24khz_100band_256x.json) 为例，`use_cqtd_instead_of_mrd=true`、`use_multiscale_melloss=true`。[训练代码](https://github.com/NVIDIA/BigVGAN/blob/main/train.py#L67-L90) 先构建 MPD，再根据配置选择另一组判别器。因此该配置实际使用 **MPD + MS-SB-CQTD**，周期判别与时频判别共同参与训练。
 
 ---
 
@@ -283,7 +283,7 @@ BigVGAN-v2 没有新的会议论文系统报告消融。按官方仓库和 NVIDI
 
 ### 4.1 总体结构
 
-下图以 BigVGAN-base 的四级上采样为例。112M 模型改成六级，但总倍率仍是 256。
+下图以 v1 的 BigVGAN-base 为例，展示四级上采样和判别器分支。v1 的 112M 模型改成六级，总倍率仍是 256。
 
 ```mermaid
 flowchart TB
@@ -295,7 +295,7 @@ flowchart TB
     amp2 --> up3["转置卷积上采样"]
     up3 --> amp3["AMP"]
     amp3 --> upN["后续上采样 + AMP"]
-    upN --> postSnake["Snake"]
+    upN --> postSnake["抗混叠周期激活"]
     postSnake --> postConv["1D 卷积 k=7 + Tanh"]
     postConv --> wavOut["生成波形"]
     realWav["真实波形"] --> mpd["MPD：周期 2/3/5/7/11"]
@@ -316,9 +316,11 @@ flowchart TB
 2. 核大小为 7 的 1D 卷积把梅尔投影到 $h$ 个通道。
 3. $N$ 个转置卷积逐级上采样，第 $i$ 级倍率为 $u_i$，通道大致减半。
 4. 每次上采样后接一组 AMP 残差块。
-5. 最后经 Snake、核大小为 7 的 1D 卷积和 Tanh，输出单通道 $[-1,1]$ 波形。
+5. 依次经过抗混叠周期激活、核宽为 7 的 1D 卷积和输出限幅，得到取值在 $[-1,1]$ 内的单通道波形。
 
-总上采样倍率必须等于 hop size。论文 24 kHz 配置 hop 为 256，因此
+[输出层实现](https://github.com/NVIDIA/BigVGAN/blob/main/bigvgan.py#L318-L355) 由 `use_tanh_at_final` 控制。v1 的配置沿用默认值 `true`，通过 `tanh` 平滑压缩振幅。v2 的 24 kHz 配置显式设为 `false`，用 `clamp` 截断超出区间的值，区间内的值保持不变。
+
+总上采样倍率必须等于每帧的采样点数，换算示例见 [MelGAN 的特征配置](MelGAN完整介绍.md)。论文 24 kHz 配置的 hop 为 256，故
 
 $$
 \prod_i u_i = 256
@@ -328,7 +330,7 @@ $$
 
 ### 4.3 AMP：抗混叠多周期组合
 
-AMP 对应 HiFi-GAN 的 MRF：同一分辨率上并行多个残差块，再把输出相加。差别在于激活和滤波。
+AMP 沿用 HiFi-GAN 的 MRF 结构，在同一分辨率上并行运行多个残差块。[官方生成器](https://github.com/NVIDIA/BigVGAN/blob/main/bigvgan.py#L340-L347) 把各分支输出相加后除以分支数，即取算术平均。AMP 的主要变化在于激活和滤波。
 
 每个上采样级使用三组卷积核
 
@@ -348,10 +350,10 @@ $$
 
 ### 4.4 MPD：多周期判别器
 
-MPD 与 HiFi-GAN 相同。对长度 $T$ 的波形，周期 $p\in\{2,3,5,7,11\}$ 的子判别器先做反射填充，再重排为
+MPD 沿用 HiFi-GAN 的周期集合 $p\in\{2,3,5,7,11\}$。若原始长度 $T$ 不能被 $p$ 整除，[子判别器](https://github.com/NVIDIA/BigVGAN/blob/main/discriminators.py#L86-L92) 在末尾做反射填充，补到最近的 $p$ 的整数倍。设批大小为 $B$，重排前后的形状为
 
 $$
-[B,1,T]\longrightarrow[B,1,T/p,p]
+[B,1,T]\longrightarrow[B,1,p\lceil T/p\rceil]\longrightarrow[B,1,\lceil T/p\rceil,p]
 $$
 
 随后用核形状主要为 $(5,1)$、步长为 $(3,1)$ 的 2D 卷积。宽度方向核大小为 1，各列代表一组等间隔采样，权重在列之间共享。选择互质周期是为了减少各分支所见结构的重叠。$p$ 是重排因子，不是模型估计出的真实 $F_0$。
@@ -394,30 +396,31 @@ MSD 观察经过平均池化的连续波形；MRD 观察多个时频网格上的
 
 ### 5.2 官方预训练检查点
 
-下表来自 NVIDIA/BigVGAN 仓库 README（v2.4，500 万步最终权重）。Fine-Tuned 一列官方均为 No。
+下表按[官方检查点列表](https://github.com/NVIDIA/BigVGAN#pretrained-models)和[配置文件](https://github.com/NVIDIA/BigVGAN/tree/main/configs)整理。名称中的 `44khz` 与 `22khz` 是简写，加载音频和保存波形时应读取 `sampling_rate`。若 JSON 中 `fmax` 为 `null`，[梅尔提取代码](https://github.com/NVIDIA/BigVGAN/blob/main/meldataset.py#L54-L83)按采样率的一半设置上限。表中列出实际生效的频率。
 
-| 名称 | 采样率 | 梅尔维数 | fmax | 上采样 | 参数 | 数据 |
+| 名称 | 采样率（Hz） | 梅尔维数 | fmax（Hz） | 上采样 | 参数 | 数据 |
 |---|---:|---:|---:|---:|---:|---|
-| `bigvgan_v2_44khz_128band_512x` | 44 kHz | 128 | 22050 | 512 | 122M | Large-scale Compilation |
-| `bigvgan_v2_44khz_128band_256x` | 44 kHz | 128 | 22050 | 256 | 112M | Large-scale Compilation |
-| `bigvgan_v2_24khz_100band_256x` | 24 kHz | 100 | 12000 | 256 | 112M | Large-scale Compilation |
-| `bigvgan_v2_22khz_80band_256x` | 22 kHz | 80 | 11025 | 256 | 112M | Large-scale Compilation |
-| `bigvgan_v2_22khz_80band_fmax8k_256x` | 22 kHz | 80 | 8000 | 256 | 112M | Large-scale Compilation |
-| `bigvgan_24khz_100band` | 24 kHz | 100 | 12000 | 256 | 112M | LibriTTS |
-| `bigvgan_base_24khz_100band` | 24 kHz | 100 | 12000 | 256 | 14M | LibriTTS |
-| `bigvgan_22khz_80band` | 22 kHz | 80 | 8000 | 256 | 112M | LibriTTS + VCTK + LJSpeech |
-| `bigvgan_base_22khz_80band` | 22 kHz | 80 | 8000 | 256 | 14M | LibriTTS + VCTK + LJSpeech |
+| `bigvgan_v2_44khz_128band_512x` | 44,100 | 128 | 22050 | 512 | 122M | Large-scale Compilation |
+| `bigvgan_v2_44khz_128band_256x` | 44,100 | 128 | 22050 | 256 | 112M | Large-scale Compilation |
+| `bigvgan_v2_24khz_100band_256x` | 24,000 | 100 | 12000 | 256 | 112M | Large-scale Compilation |
+| `bigvgan_v2_22khz_80band_256x` | 22,050 | 80 | 11025 | 256 | 112M | Large-scale Compilation |
+| `bigvgan_v2_22khz_80band_fmax8k_256x` | 22,050 | 80 | 8000 | 256 | 112M | Large-scale Compilation |
+| `bigvgan_24khz_100band` | 24,000 | 100 | 12000 | 256 | 112M | LibriTTS |
+| `bigvgan_base_24khz_100band` | 24,000 | 100 | 12000 | 256 | 14M | LibriTTS |
+| `bigvgan_22khz_80band` | 22,050 | 80 | 8000 | 256 | 112M | LibriTTS + VCTK + LJSpeech |
+| `bigvgan_base_22khz_80band` | 22,050 | 80 | 8000 | 256 | 14M | LibriTTS + VCTK + LJSpeech |
 
-论文表格对应的是 24 kHz、100-band、LibriTTS 训练的 `bigvgan_24khz_100band` / `bigvgan_base_24khz_100band` 这一系。接常见 22 kHz TTS 时，官方建议使用 `fmax=8000` 的带限检查点，而不是把 12 kHz 全频模型硬接到 8 kHz 梅尔上。
+论文主实验对应 24 kHz、100 维、LibriTTS 训练的两款 v1 模型。选型时尤其要区分两个 22.05 kHz 的 v2 检查点。它们都接收 80 维梅尔，但[全频版](https://github.com/NVIDIA/BigVGAN/blob/main/configs/bigvgan_v2_22khz_80band_256x.json)上限为 11,025 Hz，[带限版](https://github.com/NVIDIA/BigVGAN/blob/main/configs/bigvgan_v2_22khz_80band_fmax8k_256x.json)上限为 8,000 Hz。两种滤波器组的频带划分不同，维数相同也不能直接互换。
 
 ### 5.3 v1 与 v2 对照
 
 | 维度 | BigVGAN v1（ICLR 2023） | BigVGAN-v2（2024 官方发布） |
 |---|---|---|
-| 生成器 | AMP + Snake，14M / 112M | 同骨架；44 kHz / 512× 档约 122M |
-| 判别器 / 损失 | MPD + MRD，单尺度梅尔 L1 | 引入 MS-SB-CQTD 与多尺度梅尔损失 |
+| 生成器 | AMP + Snake，14M / 112M | 同骨架；44.1 kHz / 512× 档约 122M |
+| 判别器 / 损失（24 kHz） | MPD + MRD，单尺度梅尔 L1 | MPD + MS-SB-CQTD，多尺度梅尔损失 |
+| 输出限幅（24 kHz） | `tanh` | `clamp` |
 | 训练数据 | LibriTTS train-full | 官方称大于 v1 约 100 倍的多域汇编 |
-| 采样率 | 主实验 24 kHz | 检查点覆盖 22 / 24 / 44 kHz |
+| 采样率 | 主实验 24 kHz | 检查点覆盖 22.05 / 24 / 44.1 kHz |
 | 推理 | 普通 PyTorch | 可选融合 CUDA 核，A100 上约 1.5–3 倍 |
 | 文献形态 | 会议论文 + 开源 | 模型卡、仓库说明和博客，无独立会议论文 |
 
@@ -454,7 +457,7 @@ LibriTTS 全库大约 585 小时英语，不是“5.5 万小时中英双语”�
 | hop size | 256 |
 | 训练片段 | 8192 采样，约 341 ms |
 
-OOD 测试若原采样率不同，使用 librosa 的 `kaiser-best` 重采样到 24 kHz。
+复现论文的 OOD 测试时，将采样率不同的音频重采样到 24 kHz。[librosa.resample](https://github.com/librosa/librosa/blob/main/librosa/core/audio.py#L649-L672) 对应的参数是 `res_type="kaiser_best"`，该模式依赖 `resampy`。
 
 ### 6.2 v1 的优化配置
 
@@ -604,7 +607,7 @@ OOD 测试若原采样率不同，使用 librosa 的 `kaiser-best` 重采样到 
 | BigVGAN-v2 | Large-scale Compilation | 3M | 4.359 | 0.7134 | 0.3060 | 0.0621 | 0.9777 |
 | BigVGAN-v2 | Large-scale Compilation | 5M | **4.362** | **0.7026** | **0.2903** | **0.0593** | **0.9793** |
 
-同一 v1 架构从 1M 训到 5M 已有明显收益；v2 在周期误差和 V/UV F1 上再进一步。官方还称非语音伪影减少，44 kHz 音质可与 Descript Audio Codec（DAC）相比。这些是仓库和博客表述，没有独立会议论文给出与 DAC 对齐的听测协议，引用时应标明来源和证据强度。
+同一 v1 架构从 1M 训到 5M 已有明显收益；v2 在周期误差和 V/UV F1 上再进一步。官方还称非语音伪影减少，44.1 kHz 音质可与 Descript Audio Codec（DAC）相比。这些是仓库和博客表述，没有独立会议论文给出与 DAC 对齐的听测协议，引用时应标明来源和证据强度。
 
 ### 8.2 CUDA 核速度
 
@@ -636,7 +639,7 @@ OOD 测试若原采样率不同，使用 librosa 的 `kaiser-best` 重采样到 
 | 2022.06 | BigVGAN arXiv | Snake + AMP + 112M 大规模训练 |
 | 2023 | ICLR 发表；Vocos、BigVSAN、HiFTNet | 频域、对抗训练改版、谐波+噪声滤波并行 |
 | 2023.11 | MS-SB-CQTD | v2 采用的 CQT 判别器 |
-| 2024.07–09 | BigVGAN-v2 / v2.4 | 更多域数据、44 kHz、CUDA 核、5M 最终权重 |
+| 2024.07–09 | BigVGAN-v2 / v2.4 | 更多域数据、44.1 kHz、CUDA 核、5M 最终权重 |
 | 2025 | FreeGAN 等 | 追问梅尔声码器是否必须 GAN |
 
 ### 9.2 从 HiFi-GAN 到 AMP
@@ -698,7 +701,7 @@ v1 在 MUSDB18-HQ 人声轨上的 SMOS 高于 HiFi-GAN，说明只训语音也�
 
 ### 10.4 通用音频与音乐
 
-v1 用语音权重零样本生成笑声、乐器和 YouTube 风格音轨，是为了证明外推，不是为了替代专用音乐合成器。v2 在多域数据上训练，并提供 44 kHz / 128-band 检查点，更适合音乐和环境声的梅尔反演。即便如此，节奏控制、多轨编排和乐句结构仍在上游。
+v1 用语音权重零样本生成笑声、乐器和 YouTube 风格音轨，是为了证明外推，不是为了替代专用音乐合成器。v2 在多域数据上训练，并提供 44.1 kHz / 128-band 检查点，更适合音乐和环境声的梅尔反演。即便如此，节奏控制、多轨编排和乐句结构仍在上游。
 
 ### 10.5 低延迟与流式研究
 
@@ -733,7 +736,7 @@ UnivNet 的贡献是 MRD。BigVGAN 吸收了它，但把主要创新放在生成
 
 ### 11.3 与 Vocos、HiFTNet
 
-这条路线减少采样级卷积，改预测谱并做 iSTFT。HiFTNet 还报告以约 1/6 参数、约 4 倍速度接近当时 BigVGAN-base 的质量。若目标是端侧或严格预算，应实测这些模型，而不是默认 112M AMP 最优。若目标是 44 kHz 多域检查点和现成生态，v2 仍然省事。
+这条路线减少采样级卷积，改预测谱并做 iSTFT。HiFTNet 还报告以约 1/6 参数、约 4 倍速度接近当时 BigVGAN-base 的质量。若目标是端侧或严格预算，应实测这些模型，而不是默认 112M AMP 最优。若目标是 44.1 kHz 多域检查点和现成生态，v2 仍然省事。
 
 ### 11.4 与扩散声码器
 
@@ -764,7 +767,7 @@ codec 解决的是“离散化 + 压缩 + 语言模型接口”，不是单纯�
 - 幅度谱或功率谱、对数底、动态范围压缩；
 - 波形是否先归一化到 $[-1,1]$。
 
-论文主模型是 24 kHz、100-band、`fmax=12` kHz。许多中文 TTS 仍是 22 kHz、80-band、`fmax=8` kHz。只改第一层卷积而不改 hop 和 `fmax`，通常会出金属音或带宽错误。优先选官方已经配对的检查点，例如 `bigvgan_v2_22khz_80band_fmax8k_256x`。
+例如，论文主模型使用 24 kHz、100 维梅尔、`fmax=12000`。若上游输出 22.05 kHz、80 维梅尔、`hop_size=256`、`fmax=8000`，优先检查 `bigvgan_v2_22khz_80band_fmax8k_256x` 是否匹配。可按 [F5-TTS 的声码器配置](F5-TTS完整介绍.md)所示，逐项核对声学模型版本、特征提取代码和声码器权重。
 
 ### 12.2 训练与微调
 
@@ -774,7 +777,7 @@ codec 解决的是“离散化 + 压缩 + 语言模型接口”，不是单纯�
 - 不要默认打开谱归一化和强数据增强；论文里它们伤害了相位。
 - 学习率从 $2\times 10^{-4}$ 起步对大模型仍然危险。
 - 同时看生成器损失、判别器损失、梅尔误差和固定试听句；单一总损失下降不等于好听。
-- 歌声、44 kHz 或强混响数据要用匹配域微调，不能假设 LibriTTS 权重万能。
+- 歌声、44.1 kHz 或强混响数据要用匹配域微调，不能假设 LibriTTS 权重万能。
 
 ### 12.3 推理优化
 
@@ -830,7 +833,7 @@ codec 解决的是“离散化 + 压缩 + 语言模型接口”，不是单纯�
 1. **域外稳健**：只在 LibriTTS 上训练，也能处理未见说话人、部分未见语言、真实噪声房间、歌声和部分乐器。
 2. **结构针对波形**：Snake 与抗混叠直接回应周期外推和混叠，而不是只加宽 HiFi-GAN。
 3. **可规模化**：14M 已强于同设定 HiFi-GAN；112M 在 OOD 上再拉开，且不必靠谱归一化硬稳住 GAN。
-4. **工程配套完整**：Hugging Face 检查点、22/24/44 kHz 多档、融合 CUDA 核、可续训的判别器状态。
+4. **工程配套完整**：Hugging Face 检查点、22.05/24/44.1 kHz 多档、融合 CUDA 核、可续训的判别器状态。
 5. **生态位置清楚**：大量开源 TTS 把它或 v2 当作默认可替换波形头。
 
 ### 13.2 主要局限
@@ -848,9 +851,9 @@ codec 解决的是“离散化 + 压缩 + 语言模型接口”，不是单纯�
 | 需求 | 建议 |
 |---|---|
 | 复现 ICLR 论文或做 24 kHz 语音反演 | `bigvgan_24khz_100band` 或 base |
-| 22 kHz、`fmax=8` kHz 的经典 TTS | `*_22khz_80band_fmax8k_*` |
+| 22.05 kHz、`fmax=8` kHz 的经典 TTS | `*_22khz_80band_fmax8k_*` |
 | 多语、噪声、环境声、要现成通用权重 | BigVGAN-v2 多域检查点 |
-| 44 kHz 音乐或宽频内容 | `bigvgan_v2_44khz_128band_512x` 或 256× |
+| 44.1 kHz 音乐或宽频内容 | `bigvgan_v2_44khz_128band_512x` 或 256× |
 | 端侧、极小预算 | 先测 base，并对比 HiFTNet / Vocos / HiFi-GAN V3 |
 | 明确要拧 $F_0$ 的歌声 | NSF / SiFi-GAN 等源滤波，BigVGAN 只作渲染对照 |
 | 语音大模型、离散 token | DAC / EnCodec / X-Codec，不要强行改造成 BigVGAN |
@@ -885,7 +888,7 @@ codec 解决的是“离散化 + 压缩 + 语言模型接口”，不是单纯�
 
 BigVGAN 把 GAN 声码器从“固定域高保真”推进到“通用、可外推、可规模化”。它保留 HiFi-GAN 的上采样生成器、MPD、LSGAN、特征匹配和梅尔 L1，但用 UnivNet 的 MRD 替换 MSD，并在生成器里加入 Snake 周期激活和抗混叠 AMP。14M 的 base 已经在同一套 LibriTTS 设定上超过 HiFi-GAN V1；112M 的 large 则在噪声房间、歌声和乐器上拉开听感差距。训练上真正起作用的工程手段很具体：学习率减半、batch 提到 32、梯度裁剪到 $10^3$，以及拒绝会破坏相位的谱归一化。
 
-v2 没有另起一篇会议论文，却把这条路线补成可直接下载的多采样率底座：更多域数据、CQT 判别器、多尺度梅尔损失、44 kHz 检查点和融合 CUDA 核。它因此成为 2024 前后开源 TTS 的默认波形后端之一。与此同时，频域声码器、免 GAN 方案和 codec-LLM 已经证明，梅尔加 GAN 不是唯一终点。
+v2 没有另起一篇会议论文，却把这条路线补成可直接下载的多采样率底座：更多域数据、CQT 判别器、多尺度梅尔损失、44.1 kHz 检查点和融合 CUDA 核。它因此成为 2024 前后开源 TTS 的默认波形后端之一。与此同时，频域声码器、免 GAN 方案和 codec-LLM 已经证明，梅尔加 GAN 不是唯一终点。
 
 今天阅读 BigVGAN，值得记住三件事。第一，语音波形的周期结构既要出现在判别器里，也可以写成生成器的激活。第二，非线性必须和采样定理一起考虑，否则域外高频会先以混叠的形式坏掉。第三，通用性同时来自结构和数据：AMP 提供外推的函数形式，LibriTTS train-full 和 v2 的多域汇编提供外推所需的覆盖。把这三者分开，才不会把上游 TTS 的能力、codec 大模型的能力和一个梅尔声码器的能力写进同一句话。
 

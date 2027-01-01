@@ -1,8 +1,15 @@
+---
+myst:
+  heading_anchors: 3
+---
+
 # Flow Matching 完整介绍
 
-## 缩写与术语说明
+用流匹配合成语音时，训练阶段从真实频谱与噪声之间抽取一个中间状态，让模型预测此处的变化速度。推理阶段从噪声出发，沿模型预测的速度场逐步得到语音频谱。
 
-下表列出正文常用的缩写，按用途分组。正文只在必要时再次解释。
+第 2–4 节解释如何构造训练目标。第 6 节介绍推理时的积分与引导，第 9–11 节比较语音表示和系统架构，第 13 节给出训练与采样代码。
+
+## 缩写与术语说明
 
 **模型与方法**
 
@@ -11,7 +18,7 @@
 | FM | Flow Matching | 流匹配，通过回归速度场训练连续时间生成模型 |
 | CFM | Conditional Flow Matching | 条件流匹配，用逐样本的条件路径构造回归目标 |
 | OT | Optimal Transport | 最优传输，用于选择代价较低的源与目标配对 |
-| OT-CFM | OT + CFM | 用 minibatch OT 配对的 CFM |
+| OT-CFM | Optimal Transport Conditional Flow Matching | 使用最优传输思想的 CFM，需区分 OT 条件路径与 OT 样本配对（§4.2） |
 | CNF | Continuous Normalizing Flow | 连续归一化流，用 ODE 定义连续的分布变换 |
 | RF | Rectified Flow | 整流流，用端点直线插值训练速度场 |
 | Reflow | Reflow | RF 中用模型生成的端点配对重新训练的过程 |
@@ -28,7 +35,7 @@
 | 缩写 | 全称 | 含义 |
 |---|---|---|
 | AR | Autoregressive | 自回归，按输出顺序逐段生成 |
-| NAR | Non-Autoregressive | 非自回归，一次生成整段输出 |
+| NAR | Non-Autoregressive | 非自回归，沿输出时间轴并行预测，可多轮迭代 |
 | TTS | Text-to-Speech | 文本转语音 |
 | SE | Speech Enhancement | 语音增强 |
 | TSE | Target Speaker Extraction | 目标说话人提取 |
@@ -42,7 +49,7 @@
 
 | 缩写 | 全称 | 含义 |
 |---|---|---|
-| NFE | Number of Function Evaluations | 函数评估次数，即网络调用次数 |
+| NFE | Number of Function Evaluations | 求解器的函数评估次数，CFG 分支的计算成本另计 |
 | RTF | Real-Time Factor | 实时因子，生成耗时与输出音频时长之比 |
 
 **音频表示与评价指标**
@@ -86,7 +93,7 @@ FM 主要改变的是训练方法。普通 FM 模型推理时通常仍需数值�
 | 生成顺序 | 沿输出时间轴如何生成 | AR、整段 NAR、分块 AR |
 | 生成空间 | 在什么表示上生成 | mel、波形 latent、其他连续特征 |
 
-FM 不等于 DiT，也不要求非自回归。F5-TTS 是整段 NAR 的 DiT 流匹配系统；CosyVoice 2 将 AR 语言模型与 U-Net 类 CFM 声学模块组合；连续自回归系统则可以在每个音频块上运行一个 FM 生成头。
+F5-TTS 用 [DiT](DiT完整介绍.md) 估计速度场，每轮并行更新整段语音。[CosyVoice 2](CosyVoice完整介绍.md) 将 AR 语言模型与 U-Net 类 CFM 声学模块组合。连续自回归系统还可以在每个音频块上运行一个 FM 生成头。三种系统用到了同类训练目标，骨干和生成顺序各有不同。
 
 ### 1.2 四个容易误读的结论
 
@@ -275,9 +282,14 @@ $$
 \mathbb E_\pi\|X_1-X_0\|^2.
 $$
 
-minibatch OT 在一个 batch 内寻找较低代价配对，可能简化流并降低求解难度，但它是有限样本近似，还增加配对计算开销。[Tong 等人的 OT-CFM 工作](https://arxiv.org/abs/2302.00482)
+阅读论文时，遇到 **OT-CFM** 要检查作者把最优传输用在了哪一步。
 
-一些论文所说的“OT 条件路径”强调每个条件高斯路径的位移插值；这不自动意味着整个噪声分布与数据分布的配对就是全局最优传输。
+| 设计选择 | 影响哪一步 | 典型做法 |
+|---|---|---|
+| OT 条件路径 | 给定目标样本，如何构造中间状态和监督速度 | [Matcha-TTS 式 (4)](https://arxiv.org/pdf/2309.03199#page=2) 和 [F5-TTS §2.1](https://arxiv.org/html/2410.06885v3#S2.SS1) 可以直接独立采样高斯噪声，沿条件路径插值 |
+| OT 配对 | 如何选择源样本和目标样本的对应关系 | [Tong 等人的 OT-CFM](https://arxiv.org/abs/2302.00482) 研究最优传输耦合，实践中可用 minibatch OT 在批内寻找低代价配对 |
+
+例如，对两个噪声样本和两条语音，交换语音的配对顺序可以改变两条路径的总长度，即使每条路径都是直线。批内配对增加了训练成本，得到的是有限样本近似，未必达到整个数据分布上的最优传输。
 
 ### 4.3 直线训练路径为什么不等于直线生成轨迹
 
@@ -506,7 +518,7 @@ $$
 | 2023 年 | OT-CFM、Voicebox、Matcha-TTS、VoiceFlow | 研究耦合，落地语音填充与快速声学生成 |
 | 2024 年 | SD3、E2 TTS、F5-TTS、CosyVoice 2 | 扩展规模，简化对齐，发展分块流生成 |
 | 2025 年 | ZipVoice、MeanFlow、MeanFlowSE | 紧凑主干、蒸馏与平均速度一步生成 |
-| 2026 年的已核实例 | dots.tts、FlashTTS、AudioCALM | 连续 AR、少步声学头和统一音频生成 |
+| 2026 年 | dots.tts、FlashTTS、AudioCALM | 连续 AR、少步声学头和统一音频生成 |
 
 这些方法并非依次取代前一代方法。归一化流、扩散、FM、Rectified Flow 与 Stochastic Interpolants 之间既有联系，也有不同的问题设置与训练构造。
 
@@ -571,7 +583,7 @@ CosyVoice 系列与 Qwen2.5-Omni 提供了这种组合的实例。语言模型�
 
 ### 10.3 连续自回归与 FM 头
 
-系统沿音频块自回归推进，但每一步不是对离散码本分类，而是根据历史上下文，通过局部 FM 生成下一块连续 latent。dots.tts 与 AudioCALM 是已核实的近期实例。
+系统沿音频块自回归推进，每一步根据历史上下文，通过局部 FM 生成下一块连续 latent。dots.tts 与 AudioCALM 采用这一思路。
 
 这一过程包含两个时间轴：外层是音频播放时间，内层是每块从噪声到目标的流时间。减少内层 NFE 不会消除外层自回归依赖。
 
@@ -579,7 +591,7 @@ CosyVoice 系列与 Qwen2.5-Omni 提供了这种组合的实例。语言模型�
 
 这些任务需要保留观测中的真实内容。带噪语音、混合语音、参考说话人或视频可以成为条件；生成状态则可能从高斯噪声或经过初步估计的表示开始，具体采用哪种初始状态，需要查看相应方法。
 
-基础资料把“无离散 tokenizer”单列为一种结构，但它与 AR/NAR 分类交叉。本文把它作为表示选择，避免误以为连续表示模型天然非自回归或天然支持流式。
+选择连续或离散表示、沿时间轴顺序或并行生成、是否支持流式输出，是三个独立的问题。第 10.1 和 10.3 节都生成连续表示，前者并行更新整段，后者逐块生成。
 
 ## 11. 代表性 TTS 系统
 
@@ -591,7 +603,7 @@ Voicebox 用非自回归 Flow Matching 训练文本引导的语音填充：给�
 
 ### 11.2 Matcha-TTS
 
-Matcha-TTS 使用 OT-CFM 训练 ODE 声学解码器，并结合文本编码、单调对齐和时长相关建模。它无需预先提供外部对齐，却仍有内部对齐机制，不能归为“完全不做对齐”。[Matcha-TTS 论文](https://arxiv.org/abs/2309.03199)
+Matcha-TTS 使用第 4.2 节中的 OT 条件路径训练 ODE 声学解码器，并结合文本编码、单调对齐搜索和时长建模。训练时可在模型内部搜索对齐，无需预先提供外部对齐结果。[Matcha-TTS 论文](https://arxiv.org/abs/2309.03199)
 
 ### 11.3 VoiceFlow
 
@@ -621,13 +633,13 @@ ZipVoice 采用 Zipformer 速度场估计器、文本编码与平均上采样初
 
 ### 11.8 dots.tts、FlashTTS 与 AudioCALM
 
-| 模型 | 已核实的主要方向 | 不宜过度推断的结论 |
+| 模型 | 主要方法 | 评测注意事项 |
 |---|---|---|
 | dots.tts | 连续 AR、全历史条件 FM 头、自校正后训练与 CFG-aware MeanFlow 蒸馏 | 单个模型的低延迟数字不能当作行业统一水平 |
 | FlashTTS | 流式输入、MTP 与两次函数评估的 X-pred Mean Flow 声学解码 | 两次声学评估不等于整套系统只有两次网络调用 |
 | AudioCALM | 薄 FM 头替代离散分类输出，统一语音、声音和音乐的连续 AR | 统一生成不表示所有任务拥有相同对齐和评价协议 |
 
-三份报告均可回溯一手 arXiv，基础资料中的“编号待核”可相应更新；预印本中的结果仍需结合版本与配置理解。[dots.tts](https://arxiv.org/abs/2606.07080)、[FlashTTS](https://arxiv.org/abs/2606.09141)、[AudioCALM](https://arxiv.org/abs/2606.23080)
+对比延迟时，可分别核对 [dots.tts](https://arxiv.org/abs/2606.07080)、[FlashTTS](https://arxiv.org/abs/2606.09141) 和 [AudioCALM](https://arxiv.org/abs/2606.23080) 的音频块长度和测量范围。
 
 ## 12. 语音增强、分离与统一音频生成
 
@@ -639,7 +651,7 @@ FlowSE 使用带噪 mel 和可选转写作为条件，由 DiT 类流模型产生
 
 ### 12.2 MeanFlowSE
 
-MeanFlowSE 于 2025 年 9 月提交，使用平均速度场进行一步 latent 生成式增强，并以 SSL 表示提供声学与语义条件。其论文主要报告 Interspeech 2020 DNS Challenge 盲测集和模拟集结果，不能沿用基础资料中未经对应验证的 VoiceBank-DEMAND 与 SI-SNR 数字。[MeanFlowSE 论文](https://arxiv.org/abs/2509.23299)
+MeanFlowSE 于 2025 年 9 月提交，使用平均速度场进行一步 latent 生成式增强，并以 SSL 表示提供声学与语义条件。论文主要报告 Interspeech 2020 DNS Challenge 盲测集和模拟集结果。[MeanFlowSE 论文](https://arxiv.org/abs/2509.23299)
 
 一步流生成模块之外，SSL 编码和 VAE 解码仍有计算成本。“1-NFE”不等于整个增强系统只执行一个网络。
 
@@ -651,7 +663,7 @@ FlowTSE 接收目标说话人的注册语音与混合语音，以 mel 表示作�
 
 ### 12.4 FlowSep 与 FlowAVSE
 
-FlowSep 研究语言查询音源分离，在潜空间采用 Rectified Flow，按文本描述提取目标声音。FlowAVSE 则融合音频和视觉条件进行语音增强，其首次 arXiv 提交为 2024 年 6 月，不是基础资料中的 2023 年。[FlowSep](https://arxiv.org/abs/2409.07614)、[FlowAVSE](https://arxiv.org/abs/2406.09286)
+[FlowSep](https://arxiv.org/abs/2409.07614) 研究语言查询音源分离，在潜空间采用 Rectified Flow，按文本描述提取目标声音。[FlowAVSE](https://arxiv.org/abs/2406.09286) 于 2024 年 6 月首次提交 arXiv，融合音频和视觉条件进行语音增强。
 
 ### 12.5 Audiobox 与统一音频生成
 
@@ -767,16 +779,11 @@ $$
 
 例如生成 10 秒语音耗时 1.5 秒，RTF 为 0.15。但如果必须等整段生成后才开始播放，用户仍要等待约 1.5 秒，因此低 RTF 不自动等于低首包。
 
-### 15.3 同一论文中的采样预算例子
+### 15.3 增加采样次数能换来什么
 
-F5-TTS 在 LibriSpeech-PC test-clean 上报告以下结果；其 RTF 使用 RTX 3090 生成 10 秒语音测量：
+在 [F5-TTS 的 LibriSpeech-PC 评测](F5-TTS完整介绍.md#112-librispeech-pc-评测)中，Euler 求解器从 16 NFE 增至 32 NFE，WER 降低 0.11 个百分点，SIM-o 在表格精度下保持不变，生成耗时约翻倍。[原论文表 1](https://arxiv.org/html/2410.06885v3#S5)
 
-| 配置 | WER | SIM-o | RTF |
-|---|---:|---:|---:|
-| 16 NFE | 2.53% | 0.66 | 0.15 |
-| 32 NFE | 2.42% | 0.66 | 0.31 |
-
-该表适合说明同一协议下计算预算与效果的权衡，不宜同其他论文、版本或硬件的结果直接排名。[F5-TTS 论文表 1](https://arxiv.org/html/2410.06885v3)
+要为自己的任务选择采样次数，可固定参考语音、文本、初始噪声和 CFG 强度，逐档提高 NFE，记录漏读、重复和推理耗时。如果错误集中在长句或中英混读，还需单独检查分句与时长估计。
 
 ### 15.4 可复现比较需要控制什么
 
@@ -816,15 +823,15 @@ F5-TTS 在 LibriSpeech-PC test-clean 上报告以下结果；其 RTF 使用 RTX 
 
 ## 17. 其他扩展
 
-**流形 FM** 将欧氏空间的路径推广到非欧几何，用于具有旋转、球面或其他结构约束的数据。相关论文 *Flow Matching on General Geometries* 发表于 ICLR 2024，基础资料中的 ICML 归属需要修正。[流形 FM 论文](https://arxiv.org/abs/2302.03660)
+**流形 FM** 将欧氏空间的路径推广到非欧几何，用于具有旋转、球面或其他结构约束的数据。相关论文 [Flow Matching on General Geometries](https://arxiv.org/abs/2302.03660) 发表于 ICLR 2024。
 
 **离散 FM** 为文本等离散状态构造概率路径及转移动态，不能直接对 token ID 执行欧氏插值。连续速度回归与离散状态转移的数学对象不同。[Discrete Flow Matching](https://arxiv.org/abs/2407.15595)
 
 更广的 FM 方法还研究图像、视频、分子、生物结构及其他分布变换。本文聚焦连续 FM 与语音，这些扩展不在此逐一展开。
 
-## 附录 A 基础资料的主要修订
+## 附录 A 常见误解
 
-| 基础资料中的问题 | 本文采用的口径 |
+| 常见误解 | 如何判断 |
 |---|---|
 | CFM 被解释为后来才出现的文本条件生成 | 区分路径构造条件与任务生成条件，CFM 已在原始 FM 中出现 |
 | Rectified Flow 被放在 2024 年起源 | 首次提交于 2022 年 9 月 |
@@ -834,22 +841,16 @@ F5-TTS 在 LibriSpeech-PC test-clean 上报告以下结果；其 RTF 使用 RTX 
 | 确定性被解释为没有生成随机性 | 固定初值后确定，不同初始噪声仍产生多样输出 |
 | MeanFlow 只是普通 ODE 改成一步求解 | 模型学习对象变成区间平均速度，需相应训练 |
 | E2 TTS 直接写成原始 DiT | 原始实现为带 U-Net 式长跳连的 Transformer |
-| Qwen2.5-Omni 前后块方向写反 | 回看两块、当前一块、前瞻一块 |
+| Qwen2.5-Omni 的四块窗口都要等待未来音频 | 回看两块、当前一块、前瞻一块 |
 | 因果 VAE 被视为充分的流式条件 | 上游 FM、LM、文本缓冲也必须满足流式约束 |
 | FlowSE 被一概写成严格单次评估 | 根据方法中实际 ODE 求解和配置判断 NFE |
-| MeanFlowSE 的数据集和指标混用 | 按其 DNS Challenge 实验，不沿用未核实数字 |
+| 直接比较不同语音增强测试集上的分数 | 对齐测试集、噪声类型和指标，例如 MeanFlowSE 的 DNS Challenge 实验 |
 | FlowAVSE 被写为 2023 年工作 | 首次 arXiv 提交为 2024 年 6 月 |
 | “无 tokenizer”与 NAR 被等同 | 离散或连续表示与 AR/NAR 是独立设计维度 |
 | MOS 被展开成音乐感知相似度 | 正确为平均意见分 Mean Opinion Score |
 | 流形 FM 会议归属写为 ICML 2024 | 原论文记录为 ICLR 2024 |
 
-Word 基础资料中的部分公式在普通文本提取后为空，本篇以统一记号重新写出核心推导。其参考文献也混入了光流、图像校正和其他无关主题，本文仅保留与正文相关、可回溯的资料。
-
-## 附录 B 术语速查
-
-缩写与术语已合并到文首的“缩写与术语说明”。
-
-## 附录 C 主要参考资料
+## 附录 B 主要参考资料
 
 ### 理论与工具
 

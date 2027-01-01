@@ -1,3 +1,8 @@
+---
+myst:
+  heading_anchors: 3
+---
+
 # F5-TTS 完整介绍
 
 > **资料边界与版本口径**
@@ -140,7 +145,7 @@ arXiv v3 于 **2025-05-20** 更新；正式版本发表于 2025 年 7 月举行�
 - **Cross-Lingual F5-TTS（2025-09）**：有原团队成员参与，通过训练时去除参考转写并加入语速预测，研究“没有参考文本的跨语言克隆”。它反过来说明标准 F5-TTS 通常依赖参考转写或 ASR 自动转写。[arXiv:2509.14579](https://arxiv.org/abs/2509.14579) [项目页](https://qingyuliu0521.github.io/Cross_lingual-F5-TTS/)
 - **X-Voice（2026-05）**：在 F5-TTS 架构上扩展为约 0.4B 参数、30 语种的无参考转写跨语言声音克隆模型，以 IPA 统一文本表示并在约 42 万小时多语语料上分两阶段训练。它代表原团队参与的后续架构扩展，不是 F5-TTS v2 检查点。[arXiv:2605.05611](https://arxiv.org/abs/2605.05611)
 
-> **事实与推断的边界：**这些工作说明 F5-TTS 已成为研究流匹配 TTS 的常用开放骨干，但它们的作者归属、训练数据与评测协议不同，也不能据此推断 SWivid 将沿其中某条路线发布名为“F5-TTS 2”的模型。
+> **事实与推断的边界**：这些工作说明 F5-TTS 已成为研究流匹配 TTS 的常用开放骨干，但它们的作者归属、训练数据与评测协议不同，也不能据此推断 SWivid 将沿其中某条路线发布名为“F5-TTS 2”的模型。
 
 ---
 
@@ -150,7 +155,7 @@ arXiv v3 于 **2025-05-20** 更新；正式版本发表于 2025 年 7 月举行�
 
 Flow Matching 的目标是学习随时间变化的向量场 $v_\theta(x_t,t,c)$，把简单分布 $p_0$（通常是高斯噪声）连续运输到数据分布 $p_1$（真实 mel 频谱）。其中 $c$ 表示文本和参考语音条件。
 
-F5-TTS 采用最优传输形式的线性概率路径：
+F5-TTS 对每个真实样本 $x_1$ 独立采样高斯噪声 $x_0$，沿直线插值得到 $x_t$。这里的最优传输（OT）指条件路径的构造，训练时无需在批内搜索噪声与样本的最优配对。两种做法的区别见 [Flow Matching §4.2](Flow%20Matching完整介绍.md#42-独立配对与最优传输配对)。
 
 $$
 x_t=(1-t)x_0+t x_1,\qquad x_0\sim\mathcal{N}(0,I),\quad t\sim\mathcal{U}(0,1)
@@ -162,7 +167,7 @@ $$
 \frac{dx_t}{dt}=x_1-x_0
 $$
 
-模型最小化条件流匹配均方误差：
+条件流匹配的通用平方误差目标为
 
 $$
 \mathcal{L}_{\mathrm{CFM}}(\theta)=\mathbb{E}_{t,x_0,x_1}\left[\left\|v_\theta(x_t,t,c)-(x_1-x_0)\right\|_2^2\right]
@@ -182,14 +187,21 @@ $$
 
 ### 4.3 文本引导的语音填充
 
-训练时，从完整语音 mel $x_1\in\mathbb{R}^{F\times N}$ 中随机遮盖连续的 70%—100% 帧。模型同时接收：
+训练时，从完整语音 mel $x_1\in\mathbb{R}^{F\times N}$ 中随机遮盖连续的 70%—100% 帧。$F$ 为 mel 频带数，$N$ 为有效帧数。掩码 $m$ 在被遮盖的帧上取 1，其余位置取 0。模型同时接收以下输入。
 
 - 带噪声的 $x_t=(1-t)x_0+t x_1$；
 - 未遮盖的声学上下文 $(1-m)\odot x_1$；
 - 完整转写经补齐后的文本序列；
 - 流时间 $t$。
 
-它学习在已知周围声学上下文和完整文本时恢复遮盖语音。高遮盖比例使“几乎整段生成”成为训练分布的一部分；保留的上下文则教会模型从参考语音继承说话人、声学环境和韵律信息。[论文 §3.1、§4](https://arxiv.org/html/2410.06885v3)
+**哪些帧参与损失？** [官方训练代码](https://github.com/SWivid/F5-TTS/blob/main/src/f5_tts/model/cfm.py#L240-L282)先计算逐元素平方误差，再用遮盖区间与有效帧的交集筛选损失。设 $\mathcal M$ 为批内所有被遮盖且有效的帧索引，$e=v_\theta(x_t,t,c)-(x_1-x_0)$ 为速度预测误差，则一个批次的损失为
+
+$$
+\mathcal L_{\mathrm{mask}} =
+\frac{1}{F\,|\mathcal M|}\sum_{(b,n)\in\mathcal M}\sum_{f=1}^{F} e_{b,f,n}^{\,2}.
+$$
+
+例如，一条 100 帧的语音遮盖了 80 帧，每帧有 100 个频带，就对这 8,000 个误差项求平均。其余 20 帧提供说话人、声学环境和韵律条件。批内补齐的帧也不计入损失。高遮盖比例让模型在训练中接触接近整段生成的情形。[论文 §3.1、§4](https://arxiv.org/html/2410.06885v3)
 
 ---
 
@@ -226,7 +238,14 @@ $$
 N_\mathrm{gen}\approx N_\mathrm{ref}\cdot\frac{M_\mathrm{gen}}{M_\mathrm{ref}}
 $$
 
-实现中还会根据语言和分块策略调整，也支持固定时长。这个启发式带来直接的**语速控制**：增大目标长度会放慢语速，减小会加快；但极端时长可能造成拖音、挤压、漏词或不自然停顿。[论文 §3.1 与项目页 Speed Control 样例](https://swivid.github.io/F5-TTS/)
+[官方推理代码](https://github.com/SWivid/F5-TTS/blob/main/src/f5_tts/infer/utils_infer.py#L430-L470)在未指定固定时长时，用处理后参考文本和当前目标文本块的 **UTF-8 字节数** $B_\mathrm{ref}$、$B_\mathrm{gen}$ 计算长度。设该块实际使用的语速系数为 $s$，传入采样器的总帧数为
+
+$$
+N_\mathrm{total}=N_\mathrm{ref}+
+\left\lfloor\frac{N_\mathrm{ref}B_\mathrm{gen}}{B_\mathrm{ref}s}\right\rfloor.
+$$
+
+第一项是参考语音，第二项是新增语音。采样结束后先裁去参考帧，再把新增部分送进声码器。中英混读时，常见汉字占 3 个 UTF-8 字节，英文字母占 1 个，直接按字符数复算可能得到不同结果。固定其他变量时，增大 $s$ 会缩短新增语音。时长过短容易漏词，过长则可能拖音或产生不自然的停顿。[论文 §3.1](https://arxiv.org/html/2410.06885v3#S3.SS1) [语速控制样例](https://swivid.github.io/F5-TTS/)
 
 ---
 
@@ -251,15 +270,16 @@ flowchart TB
     context --> concat["特征拼接"]
     mix --> concat
     conv --> concat
-    time --> dit["adaLN-zero 时间条件"]
     concat --> dit["DiT × 22"]
+    time -->|adaLN-zero 调制| dit
     dit --> velocity["预测速度场 vθ"]
-    velocity --> loss["与 x₁-x₀ 做 CFM 损失"]
+    velocity --> loss["仅对有效遮盖帧计算<br/>与 x₁-x₀ 的均方误差"]
+    mask -->|选择损失区域| loss
 ```
 
 ### 6.2 ConvNeXt V2 文本细化
 
-E2 TTS 直接把字符 embedding 与声学输入拼接。虽然字符和 mel 在物理长度上都为 \(N\)，有效信息密度却差异巨大：前 \(M\) 位是字符，其余大多是 filler，而声学帧几乎处处有信息。
+E2 TTS 直接把字符 embedding 与声学输入拼接。虽然字符和 mel 在物理长度上都为 $N$，有效信息密度却差异巨大：前 $M$ 位是字符，其余大多是 filler，而声学帧几乎处处有信息。
 
 F5-TTS 先让文本序列经过 4 层 ConvNeXt V2，使局部字符上下文和位置信息形成更平滑的时间表示，再与 noisy mel 和 masked mel 拼接。论文把这种“独立建模空间”视为提升隐式对齐和跨域鲁棒性的关键，而不是显式恢复音素边界。[论文 §3.2](https://arxiv.org/html/2410.06885v3#S3.SS2)
 
@@ -279,13 +299,13 @@ F5-TTS 先让文本序列经过 4 层 ConvNeXt V2，使局部字符上下文和�
 
 [论文 §4](https://arxiv.org/html/2410.06885v3#S4)
 
-流时间 \(t\) 先做正弦 embedding，再通过 adaLN 条件化各 DiT block；adaLN-zero 把调制残差分支初始化为接近恒等映射，有利于深层生成模型稳定启动。输入还使用卷积位置编码，自注意力采用 RoPE，文本序列在进入 ConvNeXt 前加入绝对正弦位置编码。[论文 §3.2](https://arxiv.org/html/2410.06885v3#S3.SS2)
+流时间 $t$ 先做正弦 embedding，再通过 adaLN 调制各 DiT 块。[DiT §4.4](DiT完整介绍.md#44-adaln-与-adaln-zero) 给出了 adaLN-Zero 的门控公式。残差分支的门初始为零，因此整个块在初始化时接近恒等映射。输入还使用卷积位置编码，自注意力采用 RoPE，文本序列在进入 ConvNeXt 前加入绝对正弦位置编码。[论文 §3.2](https://arxiv.org/html/2410.06885v3#S3.SS2)
 
 2025 年 v1 检查点进一步启用完整 RoPE、文本 padding mask 和明确的 adaLN 零初始化。[1.0.0 发布说明](https://github.com/SWivid/F5-TTS/releases/tag/1.0.0)
 
 ### 6.4 与 codec 模型的根本区别
 
-F5-TTS 的生成目标是连续 mel，而不是离散神经 codec token：
+F5-TTS 直接生成连续 mel。[VALL-E §4.3](VALL-E完整介绍.md#43-第一层为何用-ar后七层为何用-nar) 则分层预测离散码本。三种模型的生成顺序如下。
 
 ```text
 F5-TTS：文本/参考 mel → 多步连续流 → mel → 声码器
@@ -312,7 +332,7 @@ MaskGCT：文本 → 语义 token → 声学 codec token → codec 解码器
 
 ### 7.2 优化设置
 
-论文基础模型训练到 120 万次更新，batch 为 307,200 个音频帧（约 0.91 小时），使用 8 张 NVIDIA A100 80GB，耗时一周以上。优化器为 AdamW，峰值学习率 \(7.5\times10^{-5}\)，前 20K 步线性 warm-up，之后线性衰减；梯度裁剪为 1。[论文 §4](https://arxiv.org/html/2410.06885v3#S4)
+论文基础模型训练到 120 万次更新，batch 为 307,200 个音频帧（约 0.91 小时），使用 8 张 NVIDIA A100 80GB，耗时一周以上。优化器为 AdamW，峰值学习率 $7.5\times10^{-5}$，前 20K 步线性 warm-up，之后线性衰减；梯度裁剪为 1。[论文 §4](https://arxiv.org/html/2410.06885v3#S4)
 
 训练时：
 
@@ -344,12 +364,13 @@ sequenceDiagram
     U->>P: 参考语音 + 参考转写 + 目标文本
     P->>P: 提取参考 mel，估计总时长
     P->>P: 拼接参考/目标文本并补 filler
-    P->>M: 参考 mel 条件 + 文本 + 高斯噪声
+    P->>O: 参考 mel 条件、文本与初始高斯噪声
     loop 论文口径下常用 16 或 32 NFE
-        O->>M: 当前 xₜ 与时间 t
+        O->>M: 当前 xₜ、时间 t、文本和参考条件
         M-->>O: 条件/无条件双分支组合为 CFG 速度场
     end
-    O->>V: 完整 mel，裁去参考部分
+    O-->>P: 返回完整 mel
+    P->>V: 裁去参考帧，仅解码目标 mel
     V-->>U: 24 kHz 合成波形
 ```
 
@@ -368,11 +389,11 @@ v_\theta(x_t,t,c)-v_\theta(x_t,t,\varnothing)
 \right]
 $$
 
-增大 \(\alpha\) 通常加强对文本/参考条件的服从，但可能牺牲多样性或造成过度引导。论文主实验默认 CFG strength 为 2。由于每个 guided evaluation 都要计算有条件和无条件分支，CFG 大致使 DiT 计算量翻倍；论文和后续工作仍按求解器步数报告“16/32 NFE”，通常不会把表中的 NFE 数字写成两倍。[F5-TTS §2.2、§5](https://arxiv.org/html/2410.06885v3) [Fast F5-TTS §2.2](https://arxiv.org/html/2505.19931v2#S2.SS2)
+增大 $\alpha$ 通常会加强文本与参考语音的影响，但也可能牺牲多样性。论文主实验默认 CFG strength 为 2。每次评估引导后的速度场都需计算有条件和无条件两个分支。即使实现将二者合并到同一批次，计算量仍高于单分支，实际耗时取决于硬件和并行效率。[F5-TTS §2.2、§5](https://arxiv.org/html/2410.06885v3) [Fast F5-TTS §2.2](https://arxiv.org/html/2505.19931v2#S2.SS2)
 
 ### 8.3 Sway Sampling
 
-标准 ODE 求解会在 \(t\in[0,1]\) 上均匀取步。F5-TTS 定义：
+标准 ODE 求解会在 $t\in[0,1]$ 上均匀取步。F5-TTS 定义：
 
 $$
 f_{\mathrm{sway}}(u;s)
@@ -387,11 +408,11 @@ $$
 s\in\left[-1,\frac{2}{\pi-2}\right]
 $$
 
-- \(s=0\)：均匀步；
-- \(s<0\)：向早期 \(t\to0\) 倾斜；
-- \(s>0\)：向后期倾斜。
+- $s=0$：均匀步；
+- $s<0$：向早期 $t\to0$ 倾斜；
+- $s>0$：向后期倾斜。
 
-论文默认 \(s=-1\)。作者的解释是：从纯噪声出发的早期步骤决定语音“轮廓”、文本对齐和大体音色，后期更多修饰细节；把有限 NFE 集中到早期可提高内容忠实度和相似度。训练仍均匀采样 \(t\)，Sway 仅改变推理网格，因此不需重训。[论文 §3.2、§5.2](https://arxiv.org/html/2410.06885v3)
+论文默认 $s=-1$。作者的解释是：从纯噪声出发的早期步骤决定语音“轮廓”、文本对齐和大体音色，后期更多修饰细节；把有限 NFE 集中到早期可提高内容忠实度和相似度。训练仍均匀采样 $t$，Sway 仅改变推理网格，因此不需重训。[论文 §3.2、§5.2](https://arxiv.org/html/2410.06885v3)
 
 消融中，在 midpoint、32 NFE 下，LibriSpeech-PC 上 F5-TTS 从无 Sway 的 WER 2.84 / SIM 0.62 / UTMOS 3.70 改善为有 Sway 的 2.41 / 0.66 / 3.89；同策略也改善了复现的 E2 TTS，支持其可迁移性。[论文 Appendix B.3](https://arxiv.org/html/2410.06885v3#A2.SS3)
 
@@ -403,9 +424,9 @@ $$
 - E2 TTS：midpoint；
 - 典型 NFE：16 或 32；
 - 默认 CFG：2；
-- 默认 Sway：\(-1\)。[论文 §4、Appendix B.4](https://arxiv.org/html/2410.06885v3)
+- 默认 Sway：$-1$。[论文 §4、Appendix B.4](https://arxiv.org/html/2410.06885v3)
 
-NFE 越高，数值积分通常越精确，但延迟近似线性增长。这里的 NFE 是论文表格采用的求解器报告口径，不应直接理解成启用 CFG 后的实际 DiT 前向次数。Euler 每步计算一次 guided velocity，但 guided velocity 内含条件/无条件双分支；midpoint 或高阶方法在相同名义步数或实现口径下还可能需要更多计算。比较 RTF 时必须同时确认 CFG、求解器和 NFE 定义。
+NFE（Number of Function Evaluations）统计求解器评估速度场的次数。固定步长 Euler 每步评估 1 次，显式 midpoint 每步评估 2 次。例如做 16 个积分步，两者分别需要 16 和 32 次速度场评估。启用 CFG 后再单独考虑每次评估中的两个分支。复现论文表格时，应同时记录原表的 NFE 标签、代码传入的积分步数、求解器及 CFG 配置。
 
 ### 8.5 声码器
 
@@ -533,7 +554,7 @@ F5-TTS 论文采用 cross-sentence 零样本任务：
 
 WER 会受到所选 ASR 的偏差影响，SIM 会受到说话人编码器影响，RTF 则高度依赖硬件、精度、求解器、NFE、CFG、实现优化和是否包含声码器。不同论文同名指标不一定可直接比较。
 
-### 11.2 同一 LibriSpeech-PC 口径的主结果
+### 11.2 LibriSpeech-PC 评测
 
 下表摘自 F5-TTS 论文对 1127 条、约 2 小时的 4—10 秒 LibriSpeech-PC test-clean 子集评测；开源模型结果取三次随机生成平均：
 

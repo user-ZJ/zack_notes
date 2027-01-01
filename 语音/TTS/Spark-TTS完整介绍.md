@@ -4,13 +4,13 @@
 
 Spark-TTS 是 2025 年 3 月由 **SparkAudio 开源社区**发布的零样本语音合成（Text-to-Speech, TTS）大模型。社区由出门问问牵头，联合香港科技大学、上海交通大学、南洋理工大学、西北工业大学音频语音与语言处理实验室（Audio, Speech and Language Processing, ASLP）、网易福羲人工智能实验室等机构。官方仓库采用 Apache 2.0 协议。
 
-它不是传统的“文本前端 + 声学模型 + 声码器”级联，也不是 VALL-E、SPEAR-TTS 那种“语义 token + 声学 token / 多码本并行”的多阶段 codec-LLM。官方 README 把它概括为：**完全构建于 Qwen2.5 之上，消除了额外生成模型**。具体做法是：
+Spark-TTS 只用一个语言模型生成语音 token，支持参考音色克隆和无参考音色设计。[原论文图 1](https://arxiv.org/html/2503.01710v1)将从文本到波形的过程分为三个环节。
 
 1. **BiCodec 单流解耦**：把语音拆成承载内容的低码率语义 token，和承载说话人属性的固定长度全局 token，再合成一条序列。
 2. **单一文本大语言模型（Large Language Model, LLM）**：用约 0.5B 参数的 Qwen2.5 自回归写出语音 token。
 3. **解码器直接重建波形**：BiCodec 解码器从 token 还原波形，不再外挂独立声学模型、条件流匹配（Conditional Flow Matching, CFM）或额外声码器（vocoder）。
 
-这条路线被调研材料称为 LLM 语音合成的**单流解耦拐点**：管线比两阶段 codec-LLM 短，同时把“模仿参考音色”和“无参考音频的虚拟音色创造”放进同一框架。作者自评称，0.5B 参数加约 10 万小时数据即可达到当时领先的零样本克隆效果，并声称超过参数大约 16 倍、数据大约 2.5 倍的 Llasa（8B / 25 万小时）。这是作者自评，评测数字见第 5 节。
+两种模式的差异在于全局 token 的来源。克隆时从参考音频提取，设计新声音时由语言模型根据属性生成。§4 展示两条推理路径，§5 对比可懂度、说话人相似度和推理性能。
 
 | 维度 | 官方口径 |
 |------|----------|
@@ -38,7 +38,7 @@ Spark-TTS 是 2025 年 3 月由 **SparkAudio 开源社区**发布的零样本语
 
 Spark-TTS 站在两条谱系的汇合点。
 
-**语言模型化的生成范式。** VALL-E（Wang et al., 2023）第一次把零样本 TTS 定义为“以文本和参考语音为条件的码本 token 预测”：参考音频经 EnCodec 变成多码本声学 token，自回归模型先写第一层码本，非自回归模型再补残差层。它证明了大模型的上下文学习能做零样本换嗓，但也把“多码本并行 + 两段解码”写进了后续几乎所有 codec-LLM。SPEAR-TTS（Kharitonov et al., 2023）换了一种拆法：先用 HuBERT 语义 token 建一个语言模型，再另训声学模型把语义 token 译成波形侧表示。监督更少、听感往往更稳，级联也更长——语义错了，后面的声学模型救不回来。CosyVoice、Seed-TTS、FireRedTTS 都还走在这条“LLM 写语义 token，再靠流匹配或扩散补声学”的路上。
+**语言模型化的生成范式。** [VALL-E](VALL-E完整介绍.md) 把零样本 TTS 建模为条件码本预测。参考音频经 EnCodec 转成多码本声学 token，自回归模型先生成目标语音的第一层码本，非自回归模型再逐层补齐残差。SPEAR-TTS 分两阶段预测语义 token 和声学 token。[CosyVoice](CosyVoice完整介绍.md) 则让 LLM 预测监督语义 token，再用条件流匹配生成梅尔频谱。
 
 **声学 token 的压缩谱系。** EnCodec（Défossez et al., 2022）确立多码本残差矢量量化（Residual Vector Quantization, RVQ）的事实标准：一层码本重建残差，再量化下一层。音质好，但 LLM 必须同时盯好几条序列，采样和鲁棒性都变差。Single-Codec（Li et al., 2024）用解耦矢量量化变分自编码器（Vector Quantized Variational Autoencoder, VQ-VAE）把语音压成单码本、单序列，带宽可低到约 304 bps，是“单流”能成立的先行证据。Llasa（Ye et al., 2025）走同一方向，但用有限标量量化（Finite Scalar Quantization, FSQ）把码本扩到 65,536，再用 Llama 预测这一条码流，并主张堆训练和推理算力。Spark-TTS 论文把 Llasa 写成最接近的并发工作：都是单流 + 文本 LLM；差别在于 Spark-TTS 把说话人属性拆成固定长度的全局 token，并加了无参考的属性创造。
 
@@ -107,26 +107,30 @@ Spark-TTS 目前只有 0.5B 一代开源权重，没有 CosyVoice 那样的 1.0 
 ### 4.1 推理主路径
 
 ```mermaid
-flowchart LR
-    textIn["文本"] --> llm["Qwen2.5"]
-    refOrAttr["参考音频或属性标签"] --> tokensCond["全局token或CoT属性"]
-    tokensCond --> llm
-    llm --> sem["语义token"]
-    tokensCond --> dec["BiCodec解码器"]
+flowchart TD
+    textIn["目标文本"] --> llm["Qwen2.5"]
+    ref["克隆：参考音频"] --> enc["BiCodec 编码器"]
+    enc --> refGlobal["提取全局 token"]
+    refGlobal --> llm
+    refGlobal --> dec["BiCodec 解码器"]
+    attrs["创造：属性标签与可选精确值"] --> llm
+    llm -->|"创造模式"| newGlobal["生成全局 token"]
+    newGlobal --> dec
+    llm -->|"两种模式"| sem["生成目标语义 token"]
     sem --> dec
     dec --> wave["波形"]
 ```
 
-两条入口共用同一套权重：
+两条入口共用 Qwen2.5 和 BiCodec。每次推理只选取一组全局 token，与目标语义 token 一起解码。
 
-- **零样本克隆**：参考音频经 BiCodec 得到全局 token（音色条件），LLM 按文本预测语义 token，解码器合成与参考说话人一致的波形。
-- **可控创造**：不提供参考音频，用户给出粗粒度属性（性别、音高等级、语速等级）和可选的细粒度数值（精确音高 Mel、语速 SPS）。LLM 先用思维链（Chain-of-Thought, CoT）写出属性推理标记，再续写语义 token，解码器生成一个“原先不存在”的虚拟音色。
+- **零样本克隆**。BiCodec 从参考音频提取全局 token，LLM 根据它们和目标文本预测语义 token。若有准确的参考转写，还可把转写和参考语义 token 一并加入提示，详见 §5.2。
+- **可控创造**。用户提供性别、音高等级和语速等级等属性。LLM 依次生成细粒度音高和语速值、32 个全局 token、目标语义 token。若用户已给出精确属性值，则从全局 token 开始生成。
 
-没有独立的梅尔频谱声学模型，也没有 CosyVoice 式的 CFM + HiFT 声码器级联。
+[论文图 3 和附录 B](https://arxiv.org/html/2503.01710v1#A2)描述了这两种条件输入。属性标签只用于指导 LLM，BiCodec 解码器接收全局 token 和语义 token，直接合成波形。
 
 ### 4.2 BiCodec：语义 token 与全局 token
 
-BiCodec 要同时满足两件事：token 序列足够短，便于 LLM 高效建模；又要留下说话人音色，否则合成出来是“会说话但没有这张脸”的声音。它的解法是把信息分置到两个互补集合。
+BiCodec 用两类 token 分别表示随时间变化的内容和相对稳定的说话人属性，从而控制语言模型需要预测的序列长度。
 
 | token 类型 | 来源 | 速率 / 数量 | 承载信息 | 在管线中的作用 |
 |------------|------|-------------|----------|----------------|
@@ -228,7 +232,9 @@ VoxBox 是论文侧的数据主张：清洗后约 **102.5k 小时、470 万条�
 
 ### 5.2 论文 Seed-TTS-eval（作者自评主表）
 
-零样本 intelligibility 按 Seed-TTS-eval：中文 test-zh 报 CER，英文 test-en 报 WER；SIM 为 WavLM-large 说话人嵌入的余弦相似度。下表转写论文 Table 4。† 表示闭源。
+[论文表 4](https://arxiv.org/html/2503.01710v1#S6.SS4)用 Seed-TTS-eval 评估零样本合成。中文 test-zh 报告 CER（%），英文 test-en 报告 WER（%），SIM 为 WavLM-large 说话人嵌入的余弦相似度。† 表示闭源。
+
+**复现条件。** [附录 B](https://arxiv.org/html/2503.01710v1#A2)明确说明，表 4 的 Spark-TTS 结果采用第二种提示方式。除目标文本和参考全局 token 外，提示中还包含**参考音频的转写和语义 token**。如果只给全局 token 和目标文本，应对照附录表 10 的第一种设置，尤其要注意两种方式下的说话人相似度差异。
 
 | 模型 | 路线 | test-zh CER↓ | test-zh SIM↑ | test-en WER↓ | test-en SIM↑ |
 |------|------|--------------|--------------|--------------|--------------|
@@ -246,10 +252,9 @@ VoxBox 是论文侧的数据主张：清洗后约 **102.5k 小时、470 万条�
 
 读表要点：
 
-- **内容一致性是开源第一梯队（以该表、该时间为准）**：中文 CER 1.20，开源里只落后于闭源 Seed-TTS 的 1.12，好于 CosyVoice2 的 1.45 和 F5-TTS 的 1.56；英文 WER 1.98，只落后于 F5-TTS 的 1.83，好于 CosyVoice2 的 2.57 和 Llasa-8B 的 2.97。
-- **说话人相似度明显弱于多阶段 / NAR**：中文 SIM 0.672，低于 Seed-TTS 0.796、MaskGCT 0.774、CosyVoice2 0.748、F5-TTS 0.741；英文同样落后一截。
-- **“0.5B 超过 Llasa 8B”只在这张表上成立**：CER / WER 全面好于 Llasa 三档；中文 SIM（0.672 vs 0.684）其实略低于 Llasa-8B，英文 SIM（0.584 vs 0.574）略高。论文把“超越”主要写在 intelligibility 和参数效率上，不是音色贴脸。
-- 论文把高 intelligibility 部分归因于语义特征 BiCodec 和 VoxBox 转写清洗。SIM 落后则归因于单码本 AR 在推理时引入的说话人波动。
+- **内容一致性**。Spark-TTS 的中文 CER 为 1.20%，在表中仅高于 Seed-TTS 的 1.12%。英文 WER 为 1.98%，仅高于 F5-TTS 的 1.83%。
+- **说话人相似度**。Spark-TTS 的中文 SIM 为 0.672，低于 Seed-TTS 的 0.796、MaskGCT 的 0.774、CosyVoice2 的 0.748 和 F5-TTS 的 0.741。英文 SIM 也低于这四个系统。
+- **与 Llasa 对比**。Spark-TTS 的 CER 和 WER 均低于三种规模的 Llasa。与 Llasa-8B 相比，中文 SIM 略低（0.672 对 0.684），英文 SIM 略高（0.584 对 0.574）。可懂度和音色相似度应分开评价。
 
 ### 5.3 官方配套评测：控制、音质、codec 重建
 
@@ -299,7 +304,7 @@ CosyVoice 3 论文把 Spark-TTS 当作开源多语言克隆基线。集合比 Se
 | CosyVoice2 | 4.08 | 6.32 | 9.13 | 19.7 | — |
 | CosyVoice3-0.5B + DiffRO | 2.89 | 3.68 | 5.15 | 4.02 | 有数字 |
 
-**跨语克隆（Table 8）**更能看出音色短板：
+**跨语克隆**（Table 8）更能看出音色短板：
 
 | 模型 | en2zh WER↓ | en2zh SS↑ | en2zh MOS | zh2en WER↓ | zh2en SS↑ | zh2en MOS |
 |------|------------|-----------|-----------|------------|-----------|-----------|
@@ -309,7 +314,7 @@ CosyVoice 3 论文把 Spark-TTS 当作开源多语言克隆基线。集合比 Se
 | CosyVoice3-0.5B | 8.48 | 67.4 | 3.82 | 4.99 | 67.8 | 3.75 |
 | CosyVoice3-1.5B | 8.01 | 66.9 | 3.83 | 4.32 | 66.4 | 3.77 |
 
-**情感克隆（Table 9，原文写作 Sparks-TTS）**用 emotion2vec 分类准确率。文本相关子集大家都不错，文本无关（要忽略文本情绪、跟参考走）全面掉：
+**情感克隆**（Table 9，原文写作 Sparks-TTS）使用 emotion2vec 分类准确率。文本无关子集要求在目标文本与参考情绪不一致时，仍保留参考音频的情绪。Spark-TTS 在这一子集上的喜、怒准确率下降，悲的准确率略升。
 
 | 模型 | 文本相关 喜/悲/怒 | 文本无关 喜/悲/怒 |
 |------|-------------------|-------------------|
@@ -330,7 +335,7 @@ CosyVoice 3 论文把 Spark-TTS 当作开源多语言克隆基线。集合比 Se
 | 2 | 0.074 | 适度并发下超实时 |
 | 4 | 0.070 | 吞吐继续摊薄单路开销 |
 
-在官方加速栈和 L20 上，Spark-TTS 已具备实时或超实时合成能力。具体 RTF 随显卡、精度、文本长度和是否 TensorRT-LLM 变化很大，生产环境必须用自己的文本和并发复测。
+RTF 衡量生成整段语音的平均速度。它无法说明用户要等多久才能听到第一个音频包。部署时应分别记录首包延迟、整段耗时和生成音频时长，并注明硬件、并发和推理后端。可对照 [Qwen-TTS](Qwen-TTS完整介绍.md) §4.3 中区分首包延迟与音频时长的例子。
 
 ### 5.6 应用材料补充指标（非官方主表）
 
@@ -347,107 +352,87 @@ CosyVoice 3 论文把 Spark-TTS 当作开源多语言克隆基线。集合比 Se
 
 ---
 
-## 6. 竞品对比
+## 6. 模型对比与选型
 
-Spark-TTS 的行业位置，不是“所有维度第一”，而是**管线最短的开源 codec-LLM 之一：单流解耦、0.5B、克隆与创造同框、官方加速栈清楚；内容一致性强，说话人相似度和多语 / 情感不是长板**。
-
-数字回指第 5 节。Seed-TTS-eval 见 5.2；CV3-Eval 见 5.4。两套集合难度不同，绝对 CER 不能横比。
+Spark-TTS 把全局 token 和语义 token 放在同一条生成序列中。比较这类模型时，可以顺着两个问题读下图。生成器要预测什么表示？还需要哪些模块才能播放声音？
 
 ```mermaid
 flowchart TD
-    spark["Spark-TTS 单流解耦 AR"]
-    twoStage["多阶段 codec-LLM"]
-    nar["NAR 流匹配或掩码"]
-    singleStream["其他单流 AR"]
-    cascade["传统级联 TTS"]
-    spark -->|"管线更短 创造入口"| twoStage
-    spark -->|"内容接近 SIM 落后"| nar
-    spark -->|"更小参数 带属性创造"| singleStream
-    twoStage --> valle["VALL-E / SPEAR-TTS"]
-    twoStage --> cosy["CosyVoice 1/2/3"]
-    twoStage --> seed["Seed-TTS / FireRedTTS"]
-    nar --> f5["F5-TTS / E2-TTS / MaskGCT"]
-    singleStream --> llasa["Llasa"]
-    cascade --> classic["Tacotron / FastSpeech / VITS / GPT-SoVITS"]
+    speech["目标语音的生成方式"] --> single["单流离散 token"]
+    single --> spark["Spark-TTS：全局与语义 token → BiCodec"]
+    single --> llasa["Llasa：音频 token → codec 解码器"]
+    speech --> layered["分层或分阶段的离散表示"]
+    layered --> valle["VALL-E：首层码 → 残差码 → EnCodec"]
+    layered --> cosy["CosyVoice：语音 token → 梅尔频谱 → HiFT"]
+    speech --> mel["直接生成频谱"]
+    mel --> classic["Tacotron 2 / FastSpeech：预测频谱 → 声码器"]
+    mel --> f5["F5-TTS：迭代更新频谱 → 声码器"]
+    speech --> latent["连续潜变量"]
+    latent --> vits["VITS：潜变量 → 内置波形解码器"]
 ```
 
-| 模型 | token / 声学 | 生成器 | 还要不要后级 | 控制入口 | 官方语言 |
-|------|--------------|--------|--------------|----------|----------|
-| Tacotron / FastSpeech / VITS | 梅尔频谱 | 注意力或时长扩展 | 要声码器（VITS 可端到端） | 说话人 ID / 方差 | 单语为主 |
-| VALL-E | EnCodec 多码本 | AR + 非 AR | 要 codec 解码 | 参考音频 | 英语演示 |
-| SPEAR-TTS | HuBERT 语义 + 声学 | 两段 LM | 要声学模型 | 参考 / 提示 | 英语 |
-| CosyVoice 1/2/3 | 监督语义 token | Qwen 系 LLM | 要 CFM + HiFT | 参考、情感、指令、方言 | 2.0 起多语 + 方言 |
-| Seed-TTS / FireRedTTS | 语义 token | AR LM | 要流匹配 | 参考音频 | 中英，Seed 闭源 |
-| F5-TTS / E2-TTS / MaskGCT | 梅尔或 codec | 流匹配 / 掩码 NAR | 通常要 vocoder | 参考音频 | 中英为主 |
-| Llasa | 单流 FSQ 65536 | Llama | codec 解码 | 参考音频 | 中英 |
-| Parler-TTS / VoxInstruct | 描述文本 | LM + codec | 视实现 | 自然语言风格句 | 英语为主 |
-| GPT-SoVITS | 语义 + SoVITS | 微调 AR + 声码器 | 要微调 | 参考 + 角色权重 | 社区多语 |
-| **Spark-TTS** | **语义 VQ + 32 全局 FSQ** | **Qwen2.5-0.5B** | **只要 BiCodec 解码器** | **参考或性别/音高/语速** | **中英 + 代码切换** |
+| 模型 | 主要生成目标 | 生成顺序 | 波形还原方式 |
+|---|---|---|---|
+| [Tacotron 2](Tacotron完整介绍.md) | 梅尔频谱 | 逐帧自回归 | 条件 WaveNet |
+| [FastSpeech](FastSpeech%20完整介绍.md) | 梅尔频谱 | 先确定时长，按帧并行预测 | 外部声码器 |
+| [VITS](https://arxiv.org/abs/2106.06103) | 连续潜变量 | 单调对齐与时长建模，并行合成 | 联合训练的波形解码器 |
+| VALL-E | 多层声学码 | 首层自回归，残差层逐层并行 | EnCodec 解码器 |
+| SPEAR-TTS | 语义与声学 token | 先生成语义，再预测声学码 | 音频编解码器 |
+| CosyVoice | 监督语义 token | 自回归语言模型，再用条件流匹配生成频谱 | HiFT |
+| F5-TTS / E2 TTS | 连续梅尔频谱 | 沿时间并行，多轮求解 | 配套声码器 |
+| MaskGCT | 语义与声学 token | 分阶段掩码预测 | 音频编解码器 |
+| Llasa | 单流音频 token | 自回归 | 音频编解码器 |
+| **Spark-TTS** | **全局与语义 token** | **克隆时提取全局 token，创造时先生成全局 token，再生成语义 token** | **BiCodec 解码器** |
 
-### 6.1 和传统级联：零样本门槛
+对照实验见 §5.2 的 Seed-TTS-eval 和 §5.4 的 CV3-Eval。两套数据的难度、说话人和提示条件不同，应在同一评测内比较 CER、WER 和说话人相似度。
 
-Tacotron 用注意力对齐文本和梅尔帧，长句容易漏读、重复。FastSpeech 用显式时长把音素拉成帧，并行快、对齐稳，但每个新声音通常要重新训或做说话人嵌入。VITS 把声学模型和声码器收成端到端，音质好，仍然不是“听一句就会说”的零样本系统。
+### 6.1 固定音色与零样本克隆
 
-Spark-TTS 不再做音素时长预测，也不为每个发音人存一份声学模型。代价是：它变成自回归 codec-LLM，延迟形态接近语言模型，而不是 FastSpeech 那种完全并行的梅尔生成。老级联适合固定发音人播报。
+Tacotron 2 和 FastSpeech 分别用注意力和显式时长完成文本与频谱的对齐。VITS 在同一个系统中学习潜变量和波形解码。它们的基础版本通常使用训练集中已有的说话人，要支持未见说话人的克隆，还需额外的音色条件或适配方案。
 
-### 6.2 和 VALL-E / SPEAR-TTS：管线更短
+Spark-TTS 从参考录音提取全局 token，无需逐个说话人微调。它仍需按顺序生成语义 token。固定音色播报可测量 FastSpeech 等并行声学模型的吞吐量，临时切换到新音色时则应同时测试参考音频处理耗时与说话人相似度。
 
-VALL-E 定义了 codec-LLM，但要并行处理 EnCodec 多码本，并依赖更重的声学侧建模。SPEAR-TTS 把语义和声学分成两段，听感可以更好，级联也更长。Spark-TTS 用 BiCodec 解码器直接出波形，LLM 只预测一条序列。
+### 6.2 与 VALL-E、SPEAR-TTS 的生成顺序对比
 
-代价是：全局 token 一旦成为信息瓶颈，细粒度音色和情感就补不回来；两阶段路线至少还能在声学模型或流匹配里再补一层。这也是 CosyVoice / Seed-TTS 在 SIM 上普遍更高的结构原因。VALL-E 完全依赖参考音频，没有“无参考按标签造声”；Spark-TTS 把创造做成同一套权重的第二条入口。
+VALL-E 先沿时间轴自回归生成第一层声学码，再用非自回归模型逐层补齐其他码本。SPEAR-TTS 将语义和声学预测交给两个阶段。Spark-TTS 只生成一条序列，BiCodec 解码器直接输出波形。
 
-### 6.3 和 CosyVoice / Seed-TTS / FireRedTTS：两阶段工业模型
+单流设计简化了推理流程，也把说话人属性的表达集中在固定长度的全局 token 上。§5.2 的评测显示 Spark-TTS 在说话人相似度上仍有提升空间。若要分析差距来自哪一部分，需要固定训练数据、提示方式和解码条件做消融实验。
 
-机制差在后级和语言，不在“要不要 LLM”：
+### 6.3 与 CosyVoice、Seed-TTS、FireRedTTS 的对比
 
-| 维度 | Spark-TTS | CosyVoice 系列 | Seed-TTS / FireRedTTS |
-|------|-----------|----------------|------------------------|
-| 骨架 | BiCodec + 单一 Qwen2.5，无 CFM / 独立 vocoder | 监督语义 token + LLM + 条件流匹配 + HiFT | AR 写语义 token，流匹配补声学 |
-| 参数（开源） | 0.5B 一代 | 1.0 起多代，开源主力约 0.5B，另有 1.5B 论文 / 3.5 | Seed 闭源；FireRed 有开源代 |
-| 语言 | 官方中英 + 代码切换 | 3.0 起 9 语种 + 18 种中文方言 | 中英为主 |
-| 流式 | 官方给加速后的 RTF，不是双向流式产品叙事 | 2.0 起同一权重兼离线与流式，首包约 150ms | 视产品 |
-| 控制 | 性别 / 音高 / 语速 + CoT 创造 | 情感、口音、发音修补、指令 / FreeStyle | 参考音频为主 |
-| 评测关系 | 被 CV3-Eval 当作多语言克隆基线 | 发布方；开源 RL 版中文 CER 进入第一梯队 | Seed 是作者表相似度标杆 |
+比较音色克隆效果时，应分别看合成内容和说话人相似度。§5.2 的 Seed-TTS-eval 中，Spark-TTS 的中文 CER 为 1.20%，低于 CosyVoice 2 的 1.45%，但中文 SIM 也更低（0.672 对 0.748）。Seed-TTS 的中文 SIM 为 0.796。英文测试中 Spark-TTS 的 WER 为 1.98%，FireRedTTS 为 3.82%。这些数据对应表中具体版本，不能外推到后续模型。
 
-作者表（5.2）上，Spark-TTS 念得比当时的 CosyVoice2 更准（中文 CER 1.20 vs 1.45，英文 WER 1.98 vs 2.57），但不更像（中文 SIM 0.672 vs 0.748）。Seed-TTS 仍是相似度上限（中文 SIM 0.796、英文 0.762），中文 CER 1.12 也略好于 Spark-TTS。FireRedTTS 虽同属两阶段工业模型，作者表上英文 WER 3.82、英文 SIM 0.460，全面低于 Spark-TTS。小红书后续还有 FireRedTTS-2 等对话向工作，和这里的零样本 TTS 表不是同一代。
+§5.4 的 CV3-Eval 还考察跨语种克隆。英文参考合成中文时，Spark-TTS 的 SS 为 48.4，CosyVoice 2 为 63.3。换成中文参考合成英文，二者分别为 56.7 和 64.3。如果产品需要跨语言保持说话人音色，应把两个方向分开测试。
 
-第三方表（5.4）上，Spark-TTS 中英尚可、日韩不支持，跨语 SS 只有 48–57，情感也偏弱。要极简管线、本地 0.5B、无参考造音色，Spark-TTS 短名单靠前；要中文方言、双向流式、指令控情绪、跨语保音色和现成云 API / Studio，CosyVoice 更常是默认项。要“听起来像指定人、且不必开源”时，闭源旗舰仍常是上限。相似度要追 Seed-TTS，论文自己都说要先加强对全局 token 的解耦，而不是再堆参数。
+部署时，[CosyVoice](CosyVoice完整介绍.md) 2.0 起支持文本输入与语音输出双向流式。Spark-TTS 在 §5.5 报告了指定加速环境下的实时因子，还需要实测首包延迟和连续播放时的停顿。
 
-### 6.4 和 Llasa：更小，但不等于已经赢
+### 6.4 与 Llasa 的单流建模对比
 
-Llasa 是最直接的单流对照：单层 FSQ（码本 65,536）+ Llama，1B / 3B / 8B，数据约 25 万小时，没有属性创造入口。作者表（5.2）上，0.5B 的 Spark-TTS 内容一致性全面好于 8B 的 Llasa；相似度上优势很薄，中文 SIM 甚至略低于 Llasa-8B（0.672 vs 0.684）。
+Llasa 使用 Llama 和单层 FSQ 音频码。§5.2 中，Spark-TTS 的中文 CER 和英文 WER 都低于 Llasa-8B，中文 SIM 略低（0.672 对 0.684），英文 SIM 略高（0.584 对 0.574）。模型大小、训练数据与音频编码方式同时发生了变化，不能仅凭这组结果判断参数规模的影响。
 
-选型时把 Llasa 当成“更大、更吃算力、没有官方造声入口的同谱系选项”。若已经有 Llama 推理栈、只做中英克隆、能接受 8B，Llasa 仍可试；若要 0.5B、Triton 数字和属性创造，Spark-TTS 更合适。这条对比没有被 CV3-Eval 用同一协议再打一遍。
+### 6.5 与 F5-TTS、E2 TTS、MaskGCT 的并行生成对比
 
-### 6.5 和 F5-TTS / E2-TTS / MaskGCT：NAR 更像，AR 更好控
+[F5-TTS](F5-TTS完整介绍.md) 和 E2 TTS 在连续梅尔频谱上求解速度场，[MaskGCT](https://arxiv.org/abs/2409.00750) 分阶段预测被掩盖的离散 token。在 §5.2 的同一张表中，F5-TTS 的英文 WER 更低（1.83% 对 1.98%），Spark-TTS 的中文 CER 更低（1.20% 对 1.56%）。这三种并行生成模型的中文 SIM 均高于 Spark-TTS。
 
-F5-TTS、E2-TTS 用流匹配在梅尔上做非自回归生成；MaskGCT 用掩码生成 codec token。它们不走“文本 LLM 写一条语义码流”，所以没有 Spark-TTS 那种 CoT 属性创造，但往往把参考音色学得更死。
+分析延迟时，F5-TTS 和 E2 TTS 需记录求解器和函数评估次数（NFE），MaskGCT 需记录各阶段的去掩码轮数，Spark-TTS 则需记录语言模型生成的 token 数和每秒生成速率。不同方法的“步数”含义各异，最终比较应采用同一硬件和输入上的实测耗时。
 
-作者表（5.2）上：英文 WER 是 F5-TTS 最好（1.83 vs Spark-TTS 1.98）；中文 CER 是 Spark-TTS 更好（1.20 vs F5-TTS 1.56）；SIM 则是 MaskGCT / E2 / F5 全部高于 Spark-TTS 的 0.672。CV3-Eval（5.4）英文和跨语 SS 同样是 F5-TTS 明显更强。
+### 6.6 GPT-SoVITS 的适配方式与 Parler-TTS 的风格控制
 
-NAR 还多一个推理旋钮：函数评估次数（Number of Function Evaluations, NFE）。表里 F5 / E2 都是 32 NFE，离线批量可以加大，实时要减。Spark-TTS 的延迟主要在 LLM 自回归步数，官方用 TensorRT-LLM 打 RTF，而不是调 NFE。
+[GPT-SoVITS 项目](https://github.com/RVC-Boss/GPT-SoVITS)提供短参考音频零样本合成和少样本微调两种路径。对固定音色，可用同一组未参与微调的测试句比较两种路径，再判断额外训练和权重维护是否值得。
 
-选型：离线批量、显存紧、要更像参考、不太要标签造声，选 F5-TTS。要 LLM 式属性创造、更短开源推理链、官方 Triton 栈，选 Spark-TTS。E2-TTS 多数权重闭源，只作论文对照。MaskGCT 的 SIM 很高，但中文 CER 在作者表里偏弱。
-
-### 6.6 和 GPT-SoVITS / Parler-TTS：微调社区 vs 描述式控制
-
-GPT-SoVITS 社区大，几分钟参考加微调就能出一个很像的角色，创作者用来做固定虚拟人很合适。它不是严格意义上的大规模零样本：换一个新角色通常要再训或再抽特征。CV3-Eval 上它的中英错误率（7.34 / 12.5）高于 Spark-TTS（5.15 / 11.0），情感也不占优。选型：一个角色打磨很久、可以接受维护权重，用 GPT-SoVITS；多个声音进 API、不想存一堆微调包、还要按标签造 NPC，用 Spark-TTS。
-
-Mega-TTS 走大规模零样本加内在归纳偏置，偏扩散族，开源推理链和部署文档都不如 Spark-TTS / CosyVoice 完整，适合当论文对照，不适合当默认生产基座。
-
-Parler-TTS、VoxInstruct 用自然语言句子描述风格（“一个低沉的男声，略快”），更接近 CosyVoice 3.5 的 FreeStyle。Spark-TTS 控的是结构化标签和数值。论文 Table 3 里性别准确率 99.77% 高于 Parler-TTS 的 98.12% 和 VoxInstruct 的 82.99%，说明在“男 / 女”这种粗标签上，离散属性比开放文本稳。情感、语气一类指令它没有做成产品能力，CV3-Eval 情感数字也偏弱；需要自然语言控风格时，应看 CosyVoice 3.x 或 Parler 一族。
+Parler-TTS、VoxInstruct 接收自然语言描述，Spark-TTS 接收结构化属性。[Spark-TTS 论文表 3](https://arxiv.org/html/2503.01710v1)的性别控制准确率分别为 98.12%、82.99% 和 99.77%。该实验只验证一个属性，情感、语气和多种指令组合需要另外评测。
 
 ### 6.7 选型矩阵
 
-| 需求 | 更合适的选择 | 主要依据 |
-|------|----------------|----------|
-| 闭源极致贴脸 | Seed-TTS 等旗舰 API | 作者表 SIM 0.80 量级 |
-| 中文方言、9 语、流式、情感指令 | CosyVoice 3 / 3.5 | CV3-Eval 全语覆盖；首包约 150ms |
-| 离线批量、更像参考、中英 | F5-TTS | 英文 WER 与跨语 SS 好于 Spark-TTS |
-| 已有 Llama 栈、能上 8B、只要克隆 | Llasa | 同谱系更大模型；无官方造声 |
-| 单角色反复微调 | GPT-SoVITS | 社区工具链，不是大规模零样本 |
-| 自然语言风格句 | CosyVoice 3.5 / Parler-TTS | 与 Spark-TTS 的标签控制不同轨 |
-| **0.5B 私有化、中英混说、标签造声、要 Triton RTF** | **Spark-TTS** | **管线最短；作者表 CER/WER 强；CV3-Eval 跨语/情感弱** |
+| 需求 | 候选方案 | 优先验证 |
+|---|---|---|
+| 短参考音频克隆 | Seed-TTS、CosyVoice、Spark-TTS | 相同参考片段上的 SIM、盲听与使用授权 |
+| 中文方言、流式交互 | CosyVoice | 目标方言的可懂度、首包延迟和连续播放稳定性 |
+| 中英文离线批量合成 | F5-TTS | 时长估计、不同 NFE 下的吞吐量与错读率 |
+| 已有 Llama 推理环境 | Llasa | 对应模型尺寸的显存与生成速率 |
+| 固定音色适配 | GPT-SoVITS | 零样本与微调对照、权重维护成本 |
+| 用自然语言描述风格 | Parler-TTS、VoxInstruct | 指令遵循度、目标语言与口音 |
+| 中英混读、按属性设计音色 | Spark-TTS | 目标硬件上的延迟、属性准确性和跨句音色一致性 |
 
 ---
 
@@ -548,7 +533,7 @@ Parler-TTS、VoxInstruct 用自然语言句子描述风格（“一个低沉的�
 
 ### 8.4 落地时的工程顺序
 
-1. 先用目标中英文本、代码切换句和真实参考音做 CER / 听感，不要只听官方 demo。
+1. 使用中英文和代码切换文本，固定参考录音与随机种子，分别比较只用全局 token、额外提供参考转写和语义 token 两种设置。记录 CER、WER、SIM 和盲听结果。
 2. 再测 RTF 和并发：短句助手、长句播报分开看；需要首包指标就自己打点。
 3. 品牌音色走授权录音 + 固定参考；不要用爬来的名人音。
 4. 数字、多音字、商标名在应用层预置读法，不要假设模型内置完整 TN。

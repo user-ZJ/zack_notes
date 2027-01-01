@@ -10,9 +10,9 @@
 
 OmniVoice 是小米新一代 Kaldi 团队（k2-fsa，Daniel Povey 为通讯作者之一）于 2026 年 4 月开源的**大规模多语言零样本文本转语音（TTS）模型**。它的论文标题直接点明了定位：*Towards Omnilingual Zero-Shot Text-to-Speech with Diffusion Language Models*。
 
-一句话概括：
+OmniVoice 用 Qwen3-0.6B 的权重初始化双向 Transformer，根据文本与可选参考音频，预测 8 层码本的离散声学 token。它支持 600 多种语言、短参考音频克隆和文本描述式音色设计。
 
-> **用一个 Qwen3-0.6B 初始化的双向 Transformer，以“掩码补全”的方式，一步到位地把文本直接映射成 8 码本声学 token；训练时对所有码本做随机掩码，推理时用 32 步迭代去掩码并行生成，支持 600+ 语言、3–10 秒零样本克隆和文本描述式音色设计。**
+**单阶段生成仍需多轮推理。** 同一个模型直接预测声学 token，省去单独生成语义 token 的阶段。默认推理用 32 轮逐步填满掩码，每轮并行预测多个时间位置和码本，最后由音频分词器的解码器还原波形。
 
 关键事实一览：
 
@@ -45,8 +45,8 @@ OmniVoice 的价值可以归纳为三点：
 
 | 路线 | 代表工作 | 生成方式 | 典型代价 |
 |---|---|---|---|
-| 自回归（AR）codec / LLM 式 | VALL-E、CosyVoice3、Qwen3-TTS、IndexTTS2、VoxCPM | 逐 token（或逐帧）预测 | 推理延迟高，长序列误差累积 |
-| 连续空间 NAR | F5-TTS、ZipVoice、Voicebox、E2 TTS | 在 mel/latent 上做流匹配或扩散，并行生成 | 需多步 ODE；总时长需预先给定 |
+| 包含自回归（AR）生成的系统 | [VALL-E](VALL-E完整介绍.md)、CosyVoice3、[Qwen3-TTS](Qwen-TTS完整介绍.md)、IndexTTS2、VoxCPM | 沿时间逐 token 或逐帧生成部分或全部表示 | 串行步数随生成长度增加，长序列可能累积误差 |
+| 连续空间 NAR | [F5-TTS](F5-TTS完整介绍.md)、ZipVoice、Voicebox、E2 TTS | 在梅尔频谱或潜空间上做流匹配或扩散，并行更新 | 通常需多步求解并预估输出总长度 |
 | 离散 token NAR（两阶段） | MaskGCT、SoundStorm | 掩码生成离散 token，常分“文本→语义→声学”两段 | 误差传播、语义瓶颈、系统复杂 |
 | **离散 token NAR（单阶段）** | **OmniVoice** | 文本直接到多码本声学 token，掩码补全 | 离散空间难以像连续空间那样蒸馏减步 |
 
@@ -63,8 +63,8 @@ OmniVoice 的价值可以归纳为三点：
 flowchart LR
     OV["OmniVoice<br/>单阶段离散 NAR<br/>全码本随机掩码 + LLM 初始化"]
 
-    VALLE["VALL-E 系<br/>AR codec LM"] -->|"离散多码本 token 表示<br/>LLM 初始化思路"| OV
-    VALLE --> Q3["CosyVoice3 / Qwen3-TTS<br/>VoxCPM / IndexTTS2<br/>(AR 模型)"]
+    VALLE["VALL-E<br/>首层 AR + 残差层 NAR"] -.->|"同样使用离散多码本表示"| OV
+    Q3["CosyVoice3 / Qwen3-TTS<br/>VoxCPM / IndexTTS2<br/>含 AR 生成"]
     Q3 -.->|"评测对照"| OV
 
     SS["SoundStorm<br/>per-layer 掩码"] --> MG["MaskGCT<br/>两阶段离散 NAR"]
@@ -86,20 +86,20 @@ flowchart LR
 |---|---|---|---|---|
 | 系统结构 | 语言模型 + 声学解码器，具体组成因系统而异 | 文本→语义、语义→声学两个模型串联 | 单个生成模型 + 声码器 | **单个模型，直接文本→声学 token** |
 | 声学表示 | 离散 codec / 语义 token | 离散：语义 token + 声学 token | 连续 mel 频谱 | **离散 8 码本声学 token** |
-| 生成方式 | 逐 token 顺序生成 | 迭代掩码并行生成 | ODE 求解并行生成 | **迭代去掩码并行生成** |
+| 生成方式 | 至少有一部分表示沿时间顺序生成 | 迭代掩码并行生成 | ODE 求解并行生成 | **迭代去掩码并行生成** |
 | 训练目标 | 下一 token 预测 | 掩码预测（声学阶段为 per-layer 掩码） | 条件流匹配（回归速度场） | **全码本随机掩码 + 分类交叉熵** |
 | 文本输入 | 子词或音素，视系统而定 | 音素（需 G2P） | 字符/拼音等（F5-TTS 用 filler 补齐到声学帧长） | **LLM 子词分词器，无 G2P、无语言专用归一化** |
 | 总时长 | 由结束符隐式决定 | 需预先给定 | 需预先估计或指定 | 需预先给定：按字符权重比估计，或用 `duration` / `speed` 指定 |
 | 推理加速手段 | 流式、缓存等 | 减少迭代步数 | 流蒸馏可大幅减步 | 减少步数、FlashInfer / CUDA Graph；离散空间暂无流蒸馏等价手段 |
 | 语言扩展 | 取决于数据与分词方式 | 取决于 G2P 与数据 | 官方模型主要为中英 | **统一子词建模，600+ 语言** |
 
-从表中可以读出 OmniVoice 与三类路线各自的差异：
+这些模型在生成顺序、表示空间和时长处理上各有取舍。
 
-- **对 AR 路线**：保留离散多码本 token 与 LLM 初始化的思路，但换成并行生成。代价是必须先确定总时长；收益是推理不再随序列长度线性增长，也不会出现逐 token 的误差累积。
-- **对两阶段离散 NAR（MaskGCT）**：同属掩码生成，但去掉语义中间层，避免误差传播和信息瓶颈；训练上改用全码本随机掩码（§5.1），并借助 LLM 初始化补回单阶段方案原本落后的可懂度（§5.2）。
-- **对连续 NAR（F5-TTS、ZipVoice）**：任务形式相同，都是“给定参考片段与目标文本，补全被遮盖的声学序列”；差别在于生成空间与训练目标——一边是连续 mel 上的流匹配，一边是离散 token 上的掩码扩散。连续路线可借助流蒸馏大幅减步，离散路线目前没有对应手段，这也是 OmniVoice 论文自己承认的局限。
+- **自回归与并行生成**。以 VALL-E 为例，首层码本沿时间逐步预测，残差层则逐层并行填充。OmniVoice 在一轮中可更新多个时间位置和码本。即使固定迭代步数，长语音仍会增加每轮的注意力计算和显存占用。
+- **单阶段与两阶段离散生成**。MaskGCT 先预测语义 token，再预测声学 token。OmniVoice 直接预测声学 token，配合全码本随机掩码（§5.1）和 LLM 权重初始化（§5.2）。
+- **离散与连续表示**。F5-TTS 和 ZipVoice 在连续梅尔频谱上学习速度场。OmniVoice 对每个掩码位置预测离散类别，逐轮确定 token。两条路线的训练目标和采样过程不同，推理步数不能直接换算成相同的计算量。
 
-三类 NAR 方案共同的结构性约束是：**并行生成必须先确定输出总长度**，这是换取速度和鲁棒性所付出的代价。
+以上整段并行生成方案需要在采样前确定目标长度。OmniVoice 如何估计和控制时长，见 §7.3。
 
 ---
 
@@ -177,7 +177,7 @@ flowchart LR
 
 论文将输入分为两部分：
 
-- **文本 token 序列 $\mathbf{y}$**：把**指令（instruct）**与**转写文本（transcript）**拼接而成，提供语言学内容和任务指引。指令段可含目标语言标记和声音设计描述（如 `female, british accent`）；训练中还会出现特殊标记 `<|denoise|>`（见 §8.2）。
+- **文本 token 序列 $\mathbf{y}$**：把**指令**（instruct）与**转写文本**（transcript）拼接而成，提供语言学内容和任务指引。指令段可含目标语言标记和声音设计描述（如 `female, british accent`）；训练中还会出现特殊标记 `<|denoise|>`（见 §8.2）。
 - **声学 token 矩阵 $X \in \mathbb{Z}^{T\times C}$**：$T$ 为时间步，$C=8$ 为码本数。矩阵沿时间轴分成两段：
   - **prompt 段**：参考音频的声学 token，作为已知前缀，提供说话人身份与声学环境；
   - **target 段**：待生成区域，训练时按比例被随机替换为 `[MASK]`，推理时初始为全 `[MASK]`。
@@ -325,19 +325,19 @@ flowchart TD
 | `position_temperature` | 5.0 | 选位置的温度；0 为贪心 |
 | `class_temperature` | 0.0 | token 采样温度；0 为贪心 |
 | `layer_penalty_factor` | 5.0 | 对深层码本的惩罚，鼓励浅层先解 |
-| `denoise` | True | 是否在输入前加 `<|denoise|>` |
+| `denoise` | True | 是否在输入前加 `<\|denoise\|>` |
 | `preprocess_prompt` / `postprocess_output` | True | 去除参考音频长静音、补标点；去除输出长静音 |
 | `pad_duration` / `fade_duration` | 0.1 s | 两端静音填充与淡入淡出 |
 
 ### 7.3 总时长估计
 
-NAR 必须先知道输出长度。OmniVoice 的做法与 F5-TTS 的“字符比例估计”思路一致，但更细：为每个字符按**书写系统**（CJK、拉丁等）赋予不同的**时长权重**，再按
+OmniVoice 在迭代去掩码前确定目标段的帧数。有参考录音和转写时，按字符所属的书写系统（CJK、拉丁等）分配时长权重，再用参考语速估计目标时长。
 
 $$
 \hat{T}_{\text{target}}=T_{\text{prompt}}\times\frac{\text{目标文本字符权重和}}{\text{参考文本字符权重和}}
 $$
 
-估计目标时长（论文公式 (4)）。用户可以用 `duration`（固定秒数，优先级最高）或 `speed`（语速因子，>1 更快）覆盖。需注意：`duration` 生效时默认后处理可能裁掉尾部静音，使实际时长略短，若要严格对齐须设 `postprocess_output=False`。
+例如参考片段长 4 秒，目标文本的权重和是参考转写的 1.5 倍，估计的目标时长就是 6 秒。也可以用 `speed` 调整语速（大于 1 表示加快），或用优先级更高的 `duration` 指定秒数。默认后处理会裁掉部分静音，严格对齐时可设 `postprocess_output=False`，再检查输出采样点数。
 
 ### 7.4 长文本
 
@@ -345,7 +345,7 @@ $$
 
 ### 7.5 步数、质量与速度的权衡
 
-**质量随步数变化**（论文 Table 9，多语言版）：
+下表摘自 [OmniVoice 论文附录 B 表 9](https://arxiv.org/html/2604.00688v3#A2)，比较同一多语言模型在不同去掩码步数下的结果。WER 均以百分比表示。
 
 | 步数 | LibriSpeech-PC WER | Seed-en WER | Seed-zh WER | LibriSpeech-PC UTMOS |
 |---|---|---|---|---|
@@ -354,7 +354,9 @@ $$
 | 16 | 1.50 | 1.72 | 0.99 | 4.23 |
 | 8 | 2.02 | 1.94 | 1.58 | 4.02 |
 
-16 步质量略降、可接受；8 步明显下降；64 步相对 32 步几乎无增益。
+从 32 步增加到 64 步，LibriSpeech-PC 和 Seed-zh 的 WER 略有降低，Seed-en 的 WER 却从 1.53% 上升到 1.60%。缩减到 16 步可以加快生成，三个测试集上的 WER 均有所上升。
+
+> **引用说明**。论文表 9 的 32 步结果为 Seed-en WER 1.53%，表 1 的多模型对比中同一指标为 1.60%。下文 §9.2 保留表 1 的数字，跨模型比较和步数消融分别使用各自表中的结果。
 
 **速度（RTF，H20，PyTorch，3 秒提示生成 10 秒音频，论文 Table 8）**：
 
@@ -365,7 +367,7 @@ $$
 
 同设置下 ZipVoice 16 步 batch=1 的 RTF 为 0.0557。
 
-**如何正确理解“RTF 0.025 / 40 倍实时”**：它对应的是 **16 步 + 较大 batch** 的结果。默认 32 步、batch=1 时论文口径约为 0.06（约 17 倍实时）。
+默认 32 步、batch=1 时，实测 RTF 为 0.0598，生成 10 秒音频约需 0.60 秒。切换到 16 步、batch=1，耗时约为 0.32 秒。批量合成可继续提升吞吐，单条请求的首包延迟仍需另测。
 
 **官方 FlashInfer 加速**（README，H100，fp16，`num_step=32`，Seed-TTS zh 测试集 2020 条/3.3 小时，声音克隆，输出经 ASR 验证为无损）：
 
@@ -481,7 +483,7 @@ audio = model.generate(text="This is a sentence without any voice prompt.")
 
 ### 9.2 中英文主结果
 
-以下对应论文 Table 1，其中“参数”为含音频分词器、声码器等组件的整个克隆系统口径；加粗为该列最优的 OmniVoice 或对比系统数值（仅标注文中讨论的项）。
+下表摘自 [OmniVoice 论文表 1](https://arxiv.org/html/2604.00688v3)。“参数”统计完整克隆系统，包含音频分词器或声码器等组件。SIM-o 和 UTMOS 越高越好，WER（%）越低越好。
 
 | 模型 | 类型 | 参数 | 训练数据 | LibriSpeech-PC SIM-o / WER / UTMOS | Seed-en SIM-o / WER / UTMOS | Seed-zh SIM-o / WER / UTMOS |
 |---|---|---|---|---|---|---|
@@ -498,12 +500,9 @@ audio = model.generate(text="This is a sentence without any voice prompt.")
 
 **如何解读**：
 
-1. **同数据公平比较**：OmniVoice-Emilia 在相同的 Emilia 数据上，整体超过 F5-TTS、ZipVoice、MaskGCT 这三个 NAR 基线，直接验证了架构本身的优势；
-2. **与大数据 AR 模型比较**：OmniVoice 的训练数据（581k 小时）远少于 CosyVoice3（1000k）、VoxCPM（1800k）、Qwen3-TTS（5000k），仍在说话人相似度和可懂度上领先，但**不是全面第一**：
-   - 英文 Seed-en 的 WER，Qwen3-TTS（1.54）略优于 OmniVoice（1.60）；
-   - 自然度 UTMOS，Qwen3-TTS 在三个测试集上均更高（4.41 / 4.16 / 3.46）；
-   - 中文 Seed-zh 上 OmniVoice WER 0.84 最低，也低于 Ground-truth 的 1.25；
-3. **数字口径提示**：论文 Table 1 中 OmniVoice 的 Seed-en WER 为 1.60，而附录 Table 9 的 32 步行为 1.53（64 步行才是 1.60），论文内部存在轻微不一致，引用时请注明具体来源表。
+1. **相同数据集下的比较**。在 Emilia 100k 小时这一组中，OmniVoice-Emilia 的 LibriSpeech-PC WER 为 1.57%，低于其余三个 NAR 系统。在 Seed-en 上，ZipVoice 的 WER 为 1.70%，略低于 OmniVoice-Emilia 的 1.72%。训练数据规模相同仍无法排除分词器、模型规模或训练策略的影响。
+2. **跨模型比较**。多语言版 OmniVoice 在 LibriSpeech-PC 和 Seed-en 的 SIM-o 最高，在 Seed-zh 的 WER 最低（0.84%）。Qwen3-TTS 在 Seed-en 上的 WER 更低（1.54% 对 1.60%），三个测试集的 UTMOS 也均更高。
+3. **引用范围**。此处使用表 1 的 Seed-en WER 1.60%。比较不同去掩码步数时，应使用 §7.5 所列的表 9。
 
 **主观评测**（论文 Table 2，± 为置信区间）：
 
@@ -641,7 +640,7 @@ pip install omnivoice
 pip install git+https://github.com/k2-fsa/OmniVoice.git
 ```
 
-- **NVIDIA CUDA**、**Apple Silicon（`device_map="mps"`）**、**Intel Arc（`device_map="xpu"`，`flash_attn` 不可用时自动回退 SDPA）**均受支持；
+- **NVIDIA CUDA**、**Apple Silicon（`device_map="mps"`）**、**Intel Arc**（`device_map="xpu"`，`flash_attn` 不可用时自动回退 SDPA）均受支持；
 - README 注明在 Arc A310（4GB）和 Arc Pro B50（16GB）上测试过。这说明**能在 4GB 显存的 GPU 上运行**，但并不代表性能数字，也不能推出“最低 4GB 即可满足生产需求”；
 - 国内下载困难时可设置 `HF_ENDPOINT=https://hf-mirror.com`。
 

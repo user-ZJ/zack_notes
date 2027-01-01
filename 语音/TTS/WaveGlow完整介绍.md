@@ -78,14 +78,14 @@ WaveGlow 是生成模型。评价它应看自然度、保真度、RTF、显存�
 
 设目标波形为 $\mathbf{x}$，条件为梅尔频谱 $\mathbf{c}$。生成式声码器需要一个可以从中采样的条件分布 $p_\theta(\mathbf{x}\mid\mathbf{c})$。
 
-WaveGlow 不直接参数化这个复杂分布，而是先从标准高斯采样潜变量，再经过一串可逆变换：
+WaveGlow 选择球形高斯作为先验，标准差为 $\sigma$。固定梅尔条件 $\mathbf{c}$ 后，令 $f_1,\ldots,f_K$ 表示生成方向的可逆变换，按下式从右到左应用。
 
 $$
-\mathbf{z}\sim\mathcal{N}(\mathbf{0},\mathbf{I})
+\mathbf{z}\sim\mathcal{N}(\mathbf{0},\sigma^2\mathbf{I})
 $$
 
 $$
-\mathbf{x}=f_0\circ f_1\circ\cdots\circ f_k(\mathbf{z};\mathbf{c})
+\mathbf{x}=(f_1\circ f_2\circ\cdots\circ f_K)(\mathbf{z};\mathbf{c})
 $$
 
 训练时走相反方向：把真实波形映回潜空间，并最大化 $\mathbf{x}$ 的对数似然。
@@ -100,29 +100,29 @@ $$
 高斯噪声 z, 梅尔 c  ──→  可逆流 f  ──→  波形 x
 ```
 
-因为每一步都可逆，整段波形可以一次性并行生成，不必等待前一个采样点。
+流步骤之间仍按顺序计算。每步内部采用非因果卷积，可以同时处理整段波形的各个时间位置。
 
 ### 3.2 变量替换与 Jacobian
 
-任意可逆映射的密度可由变量替换公式写出：
+训练时令 $\mathbf{h}_0=\mathbf{x}$，依次计算 $\mathbf{h}_i=f_i^{-1}(\mathbf{h}_{i-1};\mathbf{c})$，最终得到 $\mathbf{h}_K=\mathbf{z}$。每步的 Jacobian 都在该步实际输入处求值，求导时把 $\mathbf{c}$ 视为常量。
+
+$$
+J_i=\frac{\partial\mathbf{h}_i}{\partial\mathbf{h}_{i-1}}
+$$
+
+由变量替换公式可得
 
 $$
 \log p_\theta(\mathbf{x}\mid\mathbf{c})
 =
-\log p_\theta(\mathbf{z}\mid\mathbf{c})
+\log p_Z(\mathbf{z})
 +
-\sum_{i=1}^{k}
-\log\bigl|\det J(f_i^{-1}(\mathbf{x};\mathbf{c}))\bigr|
+\sum_{i=1}^{K}\log\left|\det J_i\right|
 $$
 
-其中 $\mathbf{z}=f_k^{-1}\circ\cdots\circ f_0^{-1}(\mathbf{x};\mathbf{c})$，$J$ 是该层的 Jacobian。
+第一项是高斯先验的对数密度，随 $\|\mathbf{z}\|_2^2$ 增大而减小。第二项校正从波形空间到潜空间的体积变化。若把所有输入都压缩到接近零的区域，第二项会随之减小。
 
-两项的含义不同：
-
-- **高斯对数似然** 惩罚潜变量的 $\ell_2$ 范数，迫使变换后的 $\mathbf{z}$ 接近球形高斯。
-- **对数 Jacobian 行列式** 奖励变换对体积的扩张，并阻止网络把 $\mathbf{x}$ 乘成接近零来“骗过”高斯项。
-
-如果网络不可逆，Jacobian 行列式无法稳定计算，似然也就无法直接优化。这就是 WaveGlow 必须使用耦合层和可逆 $1\times1$ 卷积的原因。
+WaveGlow 用仿射耦合和可逆 $1\times1$ 卷积简化行列式计算。第 4 节介绍的 squeeze 只重排元素，提前输出的通道在后续步骤中保持原值，两者对数行列式的贡献均为零。
 
 ### 3.3 仿射耦合层为什么可逆
 
@@ -150,45 +150,47 @@ $$
 \mathbf{x}_b=\frac{\mathbf{x}_b'-\mathbf{t}}{\mathbf{s}}
 $$
 
-该层的体积变化只来自缩放系数，因此：
+耦合层的 Jacobian 是分块三角矩阵。设每条音频经过 squeeze 后有 $G$ 个时间位置，参与缩放的通道数为 $C_b$。由于网络预测 $\log\mathbf{s}$ 再取指数，缩放系数均为正，整层的对数行列式为
 
 $$
-\log\bigl|\det J(f_{\text{coupling}}^{-1}(\mathbf{x}))\bigr|=\log|\mathbf{s}|
+\log|\det J_{\text{coupling}}|
+=\sum_{g=1}^{G}\sum_{j=1}^{C_b}\log s_{g,j}
 $$
 
 计算成本是逐元素求和，不必对完整 Jacobian 矩阵求行列式。
 
 ### 3.4 可逆 $1\times1$ 卷积
 
-如果通道分组固定不变，同一半通道永远不能直接交互。Glow 的做法是在每个耦合层前插入可逆 $1\times1$ 卷积，混合通道：
+每个耦合层之前，可逆 $1\times1$ 卷积在各时间位置使用同一个矩阵 $\mathbf{W}$ 混合通道。对第 $g$ 个位置有
 
 $$
-f_{\text{conv}}^{-1}(\mathbf{x})=\mathbf{W}\mathbf{x}
+f_{\text{conv}}^{-1}(\mathbf{x}_g)=\mathbf{W}\mathbf{x}_g
 $$
 
+整段波形的 Jacobian 有 $G$ 个相同的对角块，故
+
 $$
-\log\bigl|\det J(f_{\text{conv}}^{-1}(\mathbf{x}))\bigr|=\log|\det\mathbf{W}|
+\log|\det J_{\text{conv}}|=G\log|\det\mathbf{W}|
 $$
 
-$\mathbf{W}$ 初始化为正交矩阵，从而保证起步时可逆。对数行列式会进入损失函数，训练中也会抑制 $\mathbf{W}$ 退化成奇异矩阵。
+$\mathbf{W}$ 初始化为正交矩阵。以一段 16,000 个采样点的波形为例，每 8 点分为一组，$G=2000$。即使某些通道提前输出，后续各步的时间位置数仍是 2000。
 
 ### 3.5 最终训练目标
 
-把各层贡献加在一起，WaveGlow 的对数似然为：
+令 $C_{b,i}$ 表示第 $i$ 步参与缩放的通道数。对固定长度和固定 $\sigma$ 的一条音频，合并各步后得到
 
 $$
+\begin{aligned}
 \log p_\theta(\mathbf{x}\mid\mathbf{c})
-=
--\frac{\mathbf{z}(\mathbf{x})^{\mathsf{T}}\mathbf{z}(\mathbf{x})}{2\sigma^{2}}
-+
-\sum_j\log\mathbf{s}_j(\mathbf{x},\mathbf{c})
-+
-\sum_k\log|\det\mathbf{W}_k|
+&=-\frac{\|\mathbf{z}\|_2^2}{2\sigma^2}
+  +\sum_{i=1}^{K}\sum_{g=1}^{G}\sum_{j=1}^{C_{b,i}}\log s_{i,g,j}\\
+&\quad+G\sum_{i=1}^{K}\log|\det\mathbf{W}_i|+\mathrm{const}.
+\end{aligned}
 $$
 
-第一项来自球形高斯，后两项分别来自仿射耦合和 $1\times1$ 卷积。整个模型只有这一个目标，不需要感知损失、对抗损失或教师蒸馏。
+常数项是高斯归一化因子。对 $T$ 个波形采样点，它等于 $-\tfrac{T}{2}\log(2\pi\sigma^2)$。[NVIDIA 的 WaveGlowLoss 和 Invertible1x1Conv](https://github.com/NVIDIA/waveglow/blob/master/glow.py#L41-L95) 省略该常数，按批次累加负对数似然，再除以批次中的潜变量元素总数。卷积项在代码中还乘以 batch size，因为同一矩阵用于批次内的每条音频。
 
-论文训练时取 $\sigma=\sqrt{0.5}$；推理时从标准差为 $0.6$ 的高斯采样 $\mathbf{z}$。略小于训练假设的采样方差，往往能减少偶然噪声、提高听感。这与 Glow 等似然模型的常见做法一致。
+[论文 §2.4](https://arxiv.org/pdf/1811.00002#page=3) 的训练先验取 $\sigma=\sqrt{0.5}$，推理时将采样标准差调低到 $0.6$。公开仓库的[训练配置](https://github.com/NVIDIA/waveglow/blob/master/config.json) 则设为 $\sigma=1.0$。复现实验时分别记录训练与推理的标准差。
 
 ---
 
@@ -212,6 +214,7 @@ flowchart TB
     flow4 --> z
     mel[梅尔频谱] --> upsample[上采样到波形分辨率]
     upsample --> flow1
+    upsample --> flow2
     upsample --> flow3
     upsample --> flow4
 ```
@@ -274,7 +277,9 @@ WaveGlow 的局部条件是 80 维梅尔频谱。论文配置为：
 | FFT 大小 | 1024 |
 | 窗长 | 1024 |
 | hop size | 256 |
-| 滤波器 | librosa 默认 Mel 滤波，HTK 标度 |
+| Mel 标度 | 论文描述为 HTK，公开代码采用 Slaney |
+
+需要区分[论文 §3](https://arxiv.org/pdf/1811.00002#page=3) 的文字描述与公开检查点的预处理。[数据加载代码](https://github.com/NVIDIA/waveglow/blob/master/mel2samp.py#L61-L71) 调用 [TacotronSTFT](https://github.com/NVIDIA/tacotron2/blob/master/layers.py#L37-L48)，创建 Mel 滤波器时未传入参数 `htk`。[仓库指定的 librosa 0.6.0](https://github.com/NVIDIA/waveglow/blob/master/requirements.txt) 采用 [Slaney 标度](https://github.com/librosa/librosa/blob/0.6.0/librosa/filters.py#L157-L180)（`htk=False`）。复现公开配置时还需设置采样率 22,050 Hz、频带 0–8,000 Hz。
 
 梅尔帧率远低于波形采样率，因此必须先上采样到采样点分辨率，再加到各层门控单元之前。训练和推理必须使用同一套 STFT / Mel / 归一化参数。任何一项不一致，都可能造成失真、爆音或接近静音。
 
@@ -309,7 +314,7 @@ WaveGlow 对底噪和特征口径都敏感。录音质量差时，模型会把�
 | batch size | 24 |
 | 迭代次数 | 约 580,000 |
 | 正则 | 权重归一化（weight normalization） |
-| 损失 | 式 (最终训练目标) 中的负对数似然 |
+| 损失 | 第 3.5 节的负对数似然 |
 
 训练稳定，是因为目标唯一且可精确计算。代价是流模型必须维护可逆中间量，显存和迭代次数都偏高。资源不足时，常见做法是：
 
@@ -483,16 +488,14 @@ WaveGlow 没有在音质上拉开数量级差距，但把推理从“无法实�
 | 显存 | 高 | 低 | 中低 |
 | 主要短板 | 资源占用、可逆约束 | 训练不稳、细节不足 | 对抗训练和域外波动 |
 
-公开复现里常见的粗数量级是：MelGAN 体积约为 WaveGlow 的 $1/6$，速度可到 3 倍左右；HiFi-GAN 体积约为 $1/3$，速度可到 2 倍左右，显存也明显更低。这些比例随实现变化，只适合说明趋势。
-
-综合看，WaveGlow 赢在训练目标和实现路径，输在部署成本。2020 年之后的新系统，若没有“必须用似然流模型”的理由，通常会优先选 HiFi-GAN 或后续 GAN / 扩散声码器。
+可用[同一组 LJ Speech 实验](https://arxiv.org/pdf/2010.05646#page=7)比较参数量和吞吐量。WaveGlow、[MelGAN](MelGAN完整介绍.md) 和 [HiFi-GAN V1](HiFi-GAN完整介绍.md) 的参数量分别为 87.73M、4.26M、13.92M，GPU 生成速率分别为 501、14,238、3,701 kHz。参数量、吞吐量和峰值显存需要分别报告，换硬件或输入长度后应重新测量。
 
 ### 8.4 和声学模型、端到端系统的关系
 
 这些名字不在同一层级，不宜平铺对比：
 
 - **Tacotron 2 / FastSpeech 2**：声学模型，输出梅尔频谱，常接 WaveGlow 或 HiFi-GAN。
-- **Flowtron**：流式声学模型，和 WaveGlow 搭配更自然，但仍是“频谱 → 波形”两段。
+- **Flowtron** 用自回归流从文本生成梅尔频谱，再由 WaveGlow 还原波形。这里的流指概率变换，和流式音频输出是两个概念。
 - **VITS**：把对齐、潜变量和波形生成并进一个端到端模型，不再单独部署 WaveGlow。
 - **Glow-TTS**：流模型用在文本—频谱对齐，不是 WaveGlow 的声码器变体。
 
